@@ -31,6 +31,9 @@ function crc32(buf) {
 }
 
 const ROOT = path.join(__dirname, "..", "..");
+// The electron package exports its own binary's path for this platform; a fixed
+// dist/electron only exists on Linux, so this test never ran on a Mac.
+const ELECTRON_BIN = require("electron");
 const results = [];
 const step = async (name, fn) => {
   try {
@@ -53,7 +56,7 @@ const step = async (name, fn) => {
     for (const n of ["SmolVLM-256M-Instruct-Q8_0.gguf", "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf"]) fs.copyFileSync(path.join(visionDir, n), path.join(userData, "models", n));
   }
   const app = await electron.launch({
-    executablePath: path.join(ROOT, "node_modules", "electron", "dist", "electron"),
+    executablePath: ELECTRON_BIN,
     args: ["--no-sandbox", `--user-data-dir=${userData}`, path.join(ROOT, "electron", "main.cjs")],
     timeout: 120_000,
   });
@@ -156,7 +159,7 @@ const step = async (name, fn) => {
   await step("a link opened from outside arrives in the running window as a new browser tab", async () => {
     const before = await win.locator(".browser-tab").count();
     const { spawn } = require("node:child_process");
-    const second = spawn(path.join(ROOT, "node_modules", "electron", "dist", "electron"), [
+    const second = spawn(ELECTRON_BIN, [
       "--no-sandbox", `--user-data-dir=${userData}`, path.join(ROOT, "electron", "main.cjs"), "https://example.com/?from=os",
     ], { stdio: "ignore" });
     await new Promise((r) => second.on("exit", r));

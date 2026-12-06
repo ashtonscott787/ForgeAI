@@ -77,7 +77,15 @@ test("free memory uses the number that means free on each platform", () => {
   assert.equal(mac, (12000 + 40000 + 2000 + 10000) * 16384);
 
   // When the command says nothing, the portable answer is used rather than zero.
-  assert.equal(hw.freeBytes("darwin", runner({})), os.freemem());
+  // Pinned, because free memory moves between two real readings: comparing
+  // against a second os.freemem() call failed whenever other tests ran alongside.
+  const real = os.freemem;
+  os.freemem = () => 123456789;
+  try {
+    assert.equal(hw.freeBytes("darwin", runner({})), 123456789);
+  } finally {
+    os.freemem = real;
+  }
 });
 
 test("the four tiers are picked by the memory a model can actually use", () => {
