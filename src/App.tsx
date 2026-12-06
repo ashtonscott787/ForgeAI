@@ -21,8 +21,10 @@ import { loadConversations, newConversation, newTempConversation, saveConversati
 import { SpaceSwitcher } from "./components/SpaceSwitcher";
 import { PERSONAL, loadCurrent, loadSpaces, saveCurrent, saveSpaces, spaceOf, type Space } from "./lib/spaces";
 import type { ChatMessage } from "./lib/chat";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chat } from "./views/Chat";
+// The editor is several megabytes; it loads the first time Code is opened, not at startup.
+const Code = lazy(() => import("./views/Code"));
 import { Integrations } from "./views/Integrations";
 import { MemoryView } from "./views/MemoryView";
 import { Models } from "./views/Models";
@@ -49,7 +51,7 @@ import { UpdateCard } from "./components/UpdateCard";
 import { markFor } from "./components/Marks";
 import "./styles.css";
 
-type View = "chat" | "mail" | "people" | "agents" | "systems" | "models" | "memory" | "integrations" | "setup" | "settings";
+type View = "chat" | "code" | "mail" | "people" | "agents" | "systems" | "models" | "memory" | "integrations" | "setup" | "settings";
 
 const DEFAULT_SETTINGS: Settings = {
   theme: "system",
@@ -90,6 +92,9 @@ function selectorRows(installed: InstalledEntry[]): LocalModel[] {
 
 export default function App() {
   const [view, setView] = useState<View>("chat");
+  /** Code mounts on first visit and then stays, so its terminals and open files survive switching views. */
+  const [codeSeen, setCodeSeen] = useState(false);
+  useEffect(() => { if (view === "code") setCodeSeen(true); }, [view]);
   const [health, setHealth] = useState<Health | null>(null);
   const [self, setSelf] = useState<MachineCapability | null>(null);
   const [cat, setCat] = useState<Catalogue | null>(null);
@@ -484,6 +489,7 @@ export default function App() {
             {(
               [
                 ["chat", "Chat"],
+                ["code", "Code"],
                 ["mail", "Mail"],
                 ["people", "People"],
                 ["agents", "Agents"],
@@ -717,6 +723,13 @@ export default function App() {
             </div>
           </section>
 
+          <section className={`view${view === "code" ? " active" : ""}`}>
+            {codeSeen && (
+              <Suspense fallback={<p className="muted pad">Loading the editor…</p>}>
+                <Code active={view === "code"} />
+              </Suspense>
+            )}
+          </section>
           <section className={`view${view === "mail" ? " active" : ""}`}>
             <Mail onAsk={(text) => { setHandoff({ text, images: [] }); setView("chat"); }} />
           </section>

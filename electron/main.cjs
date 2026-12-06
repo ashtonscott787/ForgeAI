@@ -100,6 +100,8 @@ const licences = require("./licences.cjs");
 const cluster = require("./cluster.cjs");
 const workshop = require("./workshop.cjs");
 const terminal = require("./terminal.cjs");
+/** The Code view's commands; holds its terminals and file watcher. */
+let workspaceIpc = null;
 /** The one shell, if it has been opened. Opening is always the person's doing. */
 let shellSession = null;
 /** The one job the workshop is running, if any. One at a time, on purpose:
@@ -1907,6 +1909,8 @@ function register(win) {
     platform: process.platform,
   });
 
+  // ── the Code view: an open folder, its files, Git, GitHub and terminals ──
+  workspaceIpc = require("./workspace-ipc.cjs").registerWorkspace({ h, win, app, dialog, shell });
   h("shell_status", () => shellState());
 
   h("shell_open", ({ cwd } = {}) => {
@@ -2228,5 +2232,5 @@ function stopShell() {
   if (shellSession) { try { shellSession.stop(); } catch { /* already gone */ } }
   shellSession = null;
 }
-app.on("window-all-closed", () => { stopEngine(); stopWorker(); stopShell(); reminders.stop(); app.quit(); });
-app.on("before-quit", () => { stopEngine(); stopWorker(); stopShell(); });
+app.on("window-all-closed", () => { stopEngine(); stopWorker(); stopShell(); workspaceIpc?.stop(); reminders.stop(); app.quit(); });
+app.on("before-quit", () => { stopEngine(); stopWorker(); stopShell(); workspaceIpc?.stop(); });

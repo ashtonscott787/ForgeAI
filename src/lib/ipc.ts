@@ -849,6 +849,9 @@ export const api = {
 };
 
 /** True when running in a plain browser (`pnpm dev`) rather than inside Tauri. */
+/** For feature modules that keep their own typed wrappers (src/lib/code.ts). */
+export { invoke as invokeRaw, listen as listenRaw };
+
 export const inTauri =
   typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "forge" in window);
 

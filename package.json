@@ -10,10 +10,11 @@
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "electron:dev": "electron .",
-    "dist": "node scripts/check-engine.cjs && electron-builder",
+    "dist": "node scripts/check-engine.cjs && node scripts/fix-pty.cjs --check && electron-builder",
     "test": "node --test tests/*.test.cjs",
     "test:ui": "node tests/ui/cloud-ui.cjs",
     "test:e2e": "node tests/e2e/electron.e2e.cjs",
+    "test:e2e:code": "node tests/e2e/code.e2e.cjs",
     "test:live": "node --test tests/live.test.cjs",
     "test:ui:browser": "node tests/ui/browser-ui.cjs",
     "test:ui:chat": "node tests/ui/chat-ui.cjs",
@@ -32,9 +33,11 @@
     "test:ui:context": "node tests/ui/context-ui.cjs",
     "test:ui:cluster": "node tests/ui/cluster-ui.cjs",
     "test:ui:tiers": "node tests/ui/tiers-ui.cjs",
-    "acceptance": "node scripts/acceptance.cjs"
+    "acceptance": "node scripts/acceptance.cjs",
+    "postinstall": "node scripts/fix-pty.cjs"
   },
   "dependencies": {
+    "node-pty": "1.1.0",
     "pdfjs-dist": "4.8.69",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -44,8 +47,11 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "electron": "45.4.1",
     "electron-builder": "^26.18.0",
+    "monaco-editor": "0.58.0",
     "playwright": "1.65.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.3"
@@ -104,7 +110,8 @@
       "artifactName": "Forge-AI-Windows-Portable.${ext}"
     },
     "asarUnpack": [
-      "node_modules/pdfjs-dist/**"
+      "node_modules/pdfjs-dist/**",
+      "node_modules/node-pty/**"
     ],
     "npmRebuild": false
   },

@@ -2,10 +2,42 @@
 
 Written so another session can continue without rediscovering any of this.
 
-**Branch:** `claude/epic-turing-bfqx3r` — never merge to `main` or release
-without the owner saying so.
-**Latest release:** v0.5.4 (published, verified on a macOS runner).
-**Everything since is on the branch and unreleased.**
+**Default branch:** `main`, at 0.7.3 since 6 Dec 2026 (the 0.5.3–0.7.3 work
+on `claude/epic-turing-bfqx3r` was fast-forwarded into it with the owner's
+go-ahead). New work goes on a branch off `main` and lands through a pull
+request. Never publish a release without the owner saying so.
+**Latest release:** v0.7.3.
+
+## Current state (6 Dec 2026)
+
+- **Code view** on `feature/workspace`: folder, file tree, Monaco editor and
+  diff, real terminals (node-pty), Git and GitHub through the person's own
+  `git` and `gh`. Files: `electron/workspace.cjs`, `git.cjs`, `pty.cjs`,
+  `shell-env.cjs`, `workspace-ipc.cjs`; `src/views/Code.tsx`,
+  `src/components/code/`. Verified by `tests/workspace|git|pty.test.cjs` and
+  `pnpm test:e2e:code` (9 steps, real Electron, on the owner's Mac).
+- **node-pty** ships N-API prebuilds, so there is no native rebuild. pnpm
+  leaves its macOS `spawn-helper` non-executable; `scripts/fix-pty.cjs` runs on
+  postinstall and `pnpm dist` refuses to package if it is still wrong.
+- **Monaco** is slimmed in `vite.config.ts`: the TypeScript/JSON/CSS/HTML
+  language services are stubbed out. With them in, `vite build` ran out of
+  memory on an 8 GB Mac. Syntax colouring for every language remains.
+- **The page policy** allows `worker-src blob:` for Monaco's one inlined worker.
+
+### Repository housekeeping still open
+
+- **Release tags point at the wrong commit.** v0.5.3–v0.7.3 all point at
+  `3d5890a` (main as it was), not the commits that built them. The right
+  commits, from each release's build run: 0.5.3 ff14654, 0.5.4 cb1477f,
+  0.5.5 243ce7d, 0.5.6 4463939, 0.5.7 5cdbb87, 0.5.8 43311f0, 0.5.9 1f1973d,
+  0.6.0 d748979, 0.6.1 36f0cfa, 0.6.2 c0a29c4, 0.6.3 9128d4a, 0.6.4 bf61cdf,
+  0.6.6 a2190a7, 0.7.0 9ad95f0, 0.7.1 3f4f6f5, 0.7.2 dd85b3a, 0.7.3 0080638.
+  Pushing a `v*` tag runs `desktop.yml`, which **publishes**, so disable that
+  workflow before moving tags and re-enable it after.
+- **GitHub Pages is not enabled**, so `site.yml` fails on every push to main.
+  Enable Pages (source: GitHub Actions) or stop the workflow.
+- `checks.yml` pinned a pnpm version that conflicts with `packageManager`;
+  fixed on `feature/workspace`, and the test now covers every workflow.
 
 ## Start here
 
@@ -22,7 +54,7 @@ Run Electron through `pnpm exec electron`, never `npx electron` — npx fetches 
 different Electron (the project pins 38) and would test a runtime the app never
 ships.
 
-## Verified
+## Verified at 0.5.4 (history)
 
 210 unit tests and 60 UI scenarios, 0 failures, through `scripts/test-all.sh`.
 Use that rather than a shell loop: a loop exits with the status of its last
