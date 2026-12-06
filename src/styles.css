@@ -1949,3 +1949,132 @@ h1{font-family:var(--serif);font-size:33px;font-weight:600;letter-spacing:-.018e
   border-left: 3px solid var(--warn);
   padding-left: 9px;
 }
+
+/* ── Code view: a project folder, VS Code style ─────────────────────────── */
+.code-view{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--surface);color:var(--fg);font-size:13px}
+.code-view .muted{color:var(--fg-3)}
+.code-view .pad{padding:10px 12px}
+.code-view .small{font-size:12px}
+.code-view .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.code-view .spacer{flex:1}
+.code-view .link{display:inline;background:none;padding:0;border:0;color:var(--ember-fg);font-size:inherit;cursor:pointer;text-align:left}
+.code-view .link:hover{text-decoration:underline}
+.code-view .btn{height:28px;padding:0 10px;font-size:12.5px;border-radius:7px}
+.code-view .btn:disabled{opacity:.5;cursor:default}
+.code-view button{font:inherit;color:inherit}
+.code-view input,.code-view textarea,.code-view select{font:inherit;color:var(--fg);background:var(--sunken);border:1px solid var(--line-strong);border-radius:6px;padding:5px 8px}
+.code-view input:focus,.code-view textarea:focus,.code-view select:focus{outline:2px solid var(--ember-line);outline-offset:-1px}
+.code-main{flex:1;min-height:0;display:grid;grid-template-columns:44px 260px 1fr}
+.code-activity{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;background:var(--raised-2);border-right:1px solid var(--line)}
+.code-activity button{position:relative;width:34px;height:34px;border-radius:8px;background:none;border:0;font-size:17px;color:var(--fg-3);cursor:pointer}
+.code-activity button:hover{background:var(--hover);color:var(--fg)}
+.code-activity button.active{color:var(--fg);background:var(--active);box-shadow:inset 2px 0 0 var(--ember)}
+.code-activity .badge{position:absolute;right:1px;bottom:1px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--ember);color:var(--on-ember);font-size:9.5px;line-height:15px;font-weight:700}
+.code-side{min-width:0;display:flex;flex-direction:column;background:var(--raised-2);border-right:1px solid var(--line);overflow:hidden}
+.side-head{display:flex;align-items:center;gap:6px;height:34px;padding:0 6px 0 12px;font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-2);flex:none}
+.side-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-acts{display:flex;gap:1px}
+.side-acts button{width:24px;height:24px;border:0;background:none;border-radius:5px;cursor:pointer;color:var(--fg-3);font-size:13px}
+.side-acts button:hover{background:var(--hover);color:var(--fg)}
+.ft{display:flex;flex-direction:column;min-height:0;flex:1}
+.ft-body{flex:1;overflow:auto;padding-bottom:20px}
+.ft-row{display:flex;align-items:center;gap:4px;height:24px;padding-right:6px;cursor:pointer;white-space:nowrap;user-select:none}
+.ft-row:hover{background:var(--hover)}
+.ft-row.selected{background:var(--active)}
+.ft-row.active .ft-name{color:var(--ember-fg)}
+.ft-row.heavy .ft-name{color:var(--fg-3)}
+.ft-row:focus-visible{outline:1px solid var(--ember-line);outline-offset:-1px}
+.ft-twist{width:12px;flex:none;color:var(--fg-3);font-size:10px}
+.ft-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ft-git{font-size:11px;font-weight:700;width:14px;text-align:center}
+.ft-dot{width:6px;height:6px;border-radius:3px;background:var(--warn);margin-right:4px}
+.ft-acts{display:flex;gap:1px;opacity:0}
+.ft-row:hover .ft-acts,.ft-row:focus-within .ft-acts{opacity:1}
+.ft-acts button{border:0;background:none;padding:0 3px;cursor:pointer;color:var(--fg-3);font-size:11px}
+.ft-acts button:hover{color:var(--fg)}
+.ft-input{width:100%;height:22px;padding:1px 5px}
+.git-mod .ft-name,.git-mod .git-name,.git-mod .git-letter,.git-mod .ft-git{color:var(--warn-fg)}
+.git-add .ft-name,.git-add .git-name,.git-add .git-letter,.git-add .ft-git,.git-untracked .ft-name,.git-untracked .git-name,.git-untracked .git-letter,.git-untracked .ft-git{color:var(--ok-fg)}
+.git-del .git-name,.git-del .git-letter{color:var(--bad-fg);text-decoration:line-through}
+.git-conflict .ft-name,.git-conflict .git-name,.git-conflict .git-letter,.git-conflict .ft-git{color:var(--bad-fg)}
+.code-center{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--surface)}
+.ed-tabs{display:flex;overflow-x:auto;flex:none;background:var(--raised-2);border-bottom:1px solid var(--line);min-height:34px}
+.ed-tab{display:flex;align-items:center;border-right:1px solid var(--line);flex:none}
+.ed-tab button[role=tab]{border:0;background:none;padding:0 4px 0 12px;height:34px;cursor:pointer;color:var(--fg-2);white-space:nowrap}
+.ed-tab.active{background:var(--surface);box-shadow:inset 0 2px 0 var(--ember)}
+.ed-tab.active button[role=tab]{color:var(--fg)}
+.code-view .x{border:0;background:none;width:22px;height:22px;border-radius:5px;cursor:pointer;color:var(--fg-3);margin-right:4px}
+.code-view .x:hover{background:var(--hover);color:var(--fg)}
+.ed-area{flex:1;min-height:0;display:flex}
+.ed-wrap{flex:1;min-width:0;position:relative}
+.ed-host{position:absolute;inset:0}
+.ed-empty{flex:1;display:grid;place-items:center}
+.code-banner{padding:8px 14px;background:var(--vio-soft);color:var(--fg);border-bottom:1px solid var(--line);font-size:12.5px}
+.code-banner.warn{background:var(--warn-soft)}
+.code-term{flex:none;flex-direction:column;border-top:1px solid var(--line-strong);background:var(--raised-2);min-height:120px;position:relative}
+.code-term-grip{position:absolute;top:-3px;left:0;right:0;height:6px;cursor:row-resize;z-index:2}
+.term-panel{flex:1;min-height:0;display:flex;flex-direction:column}
+.term-tabs{display:flex;align-items:center;gap:2px;height:30px;padding:0 6px;flex:none;border-bottom:1px solid var(--line)}
+.term-tab{display:flex;align-items:center;border-radius:6px}
+.term-tab button[role=tab]{border:0;background:none;padding:3px 4px 3px 9px;cursor:pointer;color:var(--fg-3);font-size:12px}
+.term-tab.active{background:var(--active)}
+.term-tab.active button[role=tab]{color:var(--fg)}
+.term-tab.exited button[role=tab]{text-decoration:line-through}
+.term-new{border:0;background:none;width:24px;height:24px;border-radius:6px;cursor:pointer;color:var(--fg-3);font-size:15px}
+.term-new:hover{background:var(--hover);color:var(--fg)}
+.term-err{color:var(--bad-fg);font-size:12px;margin-left:8px}
+.term-box{flex:1;min-height:0;position:relative;padding:4px 0 0 10px}
+.term-host{position:absolute;inset:4px 4px 4px 10px}
+.code-status{display:flex;align-items:center;gap:14px;height:24px;padding:0 10px;flex:none;background:var(--raised-2);border-top:1px solid var(--line);font-size:11.5px;color:var(--fg-2);white-space:nowrap;overflow:hidden}
+.code-status button{border:0;background:none;padding:0;cursor:pointer;color:inherit}
+.code-status button:hover{color:var(--fg)}
+.code-status-error{color:var(--bad-fg)!important;overflow:hidden;text-overflow:ellipsis;max-width:55%}
+.git-panel{flex:1;overflow:auto;padding-bottom:24px}
+.git-branch{display:flex;align-items:center;gap:8px;padding:2px 12px 8px}
+.git-branch select{flex:1;min-width:0}
+.git-sync{font-size:11.5px;color:var(--fg-3);white-space:nowrap}
+.git-newbranch{padding:0 12px 8px}
+.git-newbranch input{width:100%}
+.git-sync-row{display:flex;gap:6px;padding:0 12px 10px}
+.git-sync-row .btn{flex:1}
+.git-commit{display:flex;flex-direction:column;gap:6px;padding:0 12px 6px}
+.git-commit textarea{resize:vertical;min-height:52px}
+.ok-note{color:var(--ok-fg)}
+.git-section{border-top:1px solid var(--line);padding:6px 0}
+.git-section-head{display:flex;justify-content:space-between;align-items:center;padding:2px 12px 4px;font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;color:var(--fg-2)}
+.git-section-head .link{text-transform:none;letter-spacing:0;font-weight:500}
+.git-row{display:flex;align-items:center;height:24px;padding:0 8px 0 12px}
+.git-row:hover{background:var(--hover)}
+.git-file{flex:1;min-width:0;display:flex;gap:6px;align-items:baseline;border:0;background:none;cursor:pointer;text-align:left;padding:0;overflow:hidden;white-space:nowrap}
+.git-name{flex:none}
+.git-dir{color:var(--fg-3);font-size:11.5px;overflow:hidden;text-overflow:ellipsis}
+.git-act{opacity:0;border:0;background:none;width:20px;height:20px;border-radius:4px;cursor:pointer;color:var(--fg-2);font-size:14px}
+.git-row:hover .git-act,.git-act:focus-visible{opacity:1}
+.git-act:hover{background:var(--active);color:var(--fg)}
+.git-letter{width:14px;text-align:center;font-size:11px;font-weight:700}
+.gh p{margin:0 0 8px}
+.gh-acts{display:flex;flex-wrap:wrap;gap:6px}
+.git-commit-row{display:flex;gap:8px;padding:3px 12px;font-size:12px}
+.git-subject{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.git-when{color:var(--fg-3);white-space:nowrap;font-size:11px}
+.code-welcome{align-items:center;justify-content:center;overflow:auto}
+.cw-card{width:min(560px,92%);padding:28px 0}
+.cw-card h1{font-size:26px;margin:0 0 6px;font-weight:650}
+.cw-card h2{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--fg-2);margin:22px 0 8px}
+.cw-acts{margin:18px 0}
+.cw-acts .btn{height:34px;padding:0 16px;font-size:13.5px}
+.cw-clone label{display:block;font-size:12px;color:var(--fg-2);margin-bottom:6px}
+.cw-row{display:flex;gap:8px}
+.cw-row input{flex:1}
+.cw-recent-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
+.cw-recent-row .link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+.cw-recent-row .link .muted{margin-left:6px;font-size:12px}
+.code-error{margin-top:16px;color:var(--bad-fg)}
+.quick-open{position:fixed;inset:0;z-index:50;display:flex;justify-content:center;padding-top:12vh;background:rgba(0,0,0,.25)}
+.qo-box{width:min(620px,92vw);max-height:60vh;display:flex;flex-direction:column;background:var(--raised);border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow-pop);overflow:hidden}
+.qo-box input{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 14px;font-size:14px;background:transparent}
+.qo-list{overflow:auto}
+.qo-list button{display:flex;gap:8px;align-items:baseline;width:100%;border:0;background:none;padding:7px 14px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden}
+.qo-list button .muted{font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.qo-list button.active,.qo-list button:hover{background:var(--active)}
+@media (max-width:980px){.code-main{grid-template-columns:44px 210px 1fr}}

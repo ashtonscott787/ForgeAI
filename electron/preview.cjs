@@ -23,6 +23,8 @@ const APP_CSP = [
   "font-src 'self' data:",
   "connect-src 'self' http://127.0.0.1:*",
   `frame-src ${SCHEME}:`,
+  // The Code view's editor runs one worker, inlined as a blob: URL (src/lib/monaco.ts).
+  "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",

@@ -10,13 +10,7 @@ no cloud inference, no data leaving the machine. macOS and Windows.
 | **macOS** (Apple Silicon) | [Forge-AI-macOS-arm64.zip](https://github.com/ashtonscott787/ForgeAI/releases/latest/download/Forge-AI-macOS-arm64.zip) |
 | **Windows** (64-bit) | [Forge-AI-Windows-Setup.exe](https://github.com/ashtonscott787/ForgeAI/releases/latest/download/Forge-AI-Windows-Setup.exe) |
 
-The links above always resolve to the newest release, currently **0.5.3**.
-
-> **Use 0.5.3 or newer on macOS.** The 0.5.2 macOS build shipped an engine
-> missing 104 library links, so no model would start — the error read
-> `tried: …` with a temporary path. 0.5.3 fixes that, and the build now refuses
-> to publish a macOS app whose engine cannot load. The Windows build was never
-> affected.
+The links above always resolve to the newest release, currently **0.7.3**.
 
 **On macOS, move Forge AI into your Applications folder before opening it.**
 Neither build is code-signed, so macOS warns once on first launch: right-click
@@ -26,15 +20,22 @@ update itself nor start the engine, and it will tell you so. On Windows choose
 More info, then Run anyway. `site/download.html` is a download page with the
 same links.
 
-> **Status: 0.5.3, early.** Everything under *What works* has been built and
-> exercised. For 0.5.3 specifically, a macOS runner installed the app into
-> Applications and ran Gemma 2 2B Q4_K_M through the bundled engine to a real
-> reply. What has *not* been checked on macOS is the app's own window and the
-> in-app model download; those are exercised on Linux and in unit tests only.
-> Everything under *Not built yet* is absent rather than stubbed.
+> **Status: 0.7.3, early.** Everything under *What works* has been built and
+> exercised. Everything under *Not built yet* is absent rather than stubbed.
+> Development happens on branches off `main`, merged through pull requests.
 
 ## What works
 
+- **Code** (unreleased, on `feature/workspace`): open a project folder and work
+  on it the way you would in VS Code. A file tree with Git colours; Monaco, the
+  editor inside VS Code, with syntax colouring for every common language and a
+  side-by-side diff; real terminals in tabs (vim, ssh, password prompts and
+  `claude` all work); and Source Control: branches, stage, commit, pull, push,
+  publish, and pull requests through the GitHub CLI. Delete moves files to the
+  Trash, saves are atomic and refuse to overwrite a file that changed on disk,
+  and nothing reaches outside the open folder. Your GitHub login stays with
+  `gh`; Forge AI stores no token of its own. `pnpm test:e2e:code` drives all of
+  it in the real app.
 - **Reminders** in plain language — "at 7pm", "in two hours", "every Friday at
   9am" — with native notifications, recurring schedules and snooze. A reminder
   due while the app is closed fires at the next launch and is marked late; the

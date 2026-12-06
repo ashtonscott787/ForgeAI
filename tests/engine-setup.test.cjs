@@ -102,6 +102,13 @@ function runGuard(engineDir, env = {}) {
     const real = path.join(${JSON.stringify(root)}, "engine");
     const want = ${JSON.stringify(engineDir)};
     const fs = require("node:fs");
+    // The macOS library check reads the real engine's load commands and would
+    // look for their libraries in this fake folder of shell scripts. It has its
+    // own tests (engine-check); here it only stopped the guard from reaching the
+    // part under test, so every one of these failed on a Mac and passed on Linux CI.
+    require.cache[require.resolve(${JSON.stringify(path.join(root, "electron/engine-check.cjs"))})] = {
+      exports: { missingEngineLibraries: () => [] },
+    };
     const origExists = fs.existsSync;
     fs.existsSync = (p) => origExists(String(p).replace(real, want));
     process.argv[1] = ${JSON.stringify(path.join(root, "scripts/check-engine.cjs"))};
@@ -139,12 +146,18 @@ test("no platform is promised a build that is not published", () => {
 test("CI does not also pin a pnpm version, which would conflict with packageManager", () => {
   // pnpm/action-setup refuses to run when it is given a version AND
   // package.json declares packageManager. Adding the pin broke both CI jobs.
-  const wf = fs.readFileSync(path.join(root, ".github/workflows/desktop.yml"), "utf8");
-  // Only this step: a fixed-size window caught "node-version: 22" from the
-  // next one and failed for the wrong reason.
-  const from = wf.indexOf("pnpm/action-setup");
-  const next = wf.indexOf("\n      - ", from);
-  const setup = wf.slice(from, next === -1 ? wf.length : next);
-  assert.ok(!/\bversion:\s*\d/.test(setup), `the workflow still pins a pnpm version: ${setup}`);
+  // Every workflow, not just the one that ships: checks.yml kept its pin after
+  // desktop.yml lost it, and every push to main failed CI on it.
+  const dir = path.join(root, ".github/workflows");
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".yml"))) {
+    const wf = fs.readFileSync(path.join(dir, f), "utf8");
+    // Only this step: a fixed-size window caught "node-version: 22" from the
+    // next one and failed for the wrong reason.
+    for (let from = wf.indexOf("pnpm/action-setup"); from !== -1; from = wf.indexOf("pnpm/action-setup", from + 1)) {
+      const next = wf.indexOf("\n      - ", from);
+      const setup = wf.slice(from, next === -1 ? wf.length : next);
+      assert.ok(!/\bversion:\s*\d/.test(setup), `${f} still pins a pnpm version: ${setup}`);
+    }
+  }
   assert.match(require(path.join(root, "package.json")).packageManager, /^pnpm@/, "and package.json declares one");
 });

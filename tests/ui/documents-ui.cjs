@@ -91,7 +91,7 @@ async function scenario(name, server, seed, fn) {
     [convo("s4", "Code", SITE_REPLY)], async (page) => {
       await page.locator(".conv", { hasText: "Code" }).first().click();
       await page.waitForSelector(".sitecard");
-      await page.getByRole("button", { name: "Code", exact: true }).click();
+      await page.getByRole("main").getByRole("button", { name: "Code", exact: true }).click();
       await page.waitForSelector(".siteCode");
       assert.match(await page.locator(".siteCode").innerText(), /<h1>Home<\/h1>/);
       await page.getByRole("tab", { name: "about.html" }).click();
