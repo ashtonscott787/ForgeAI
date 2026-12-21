@@ -13,11 +13,18 @@ const names = [...src.matchAll(/name: "([^"]+)"/g)].map((m) => m[1]);
 const handles = [...src.matchAll(/handle: "([^"]+)"/g)].map((m) => m[1]);
 const addresses = [...src.matchAll(/address: "([^"]+)"/g)].map((m) => m[1]);
 
-test("there are five of them, each distinct", () => {
-  assert.equal(names.length, 5);
-  assert.equal(new Set(names).size, 5, "no two share a name");
-  assert.equal(new Set(handles).size, 5, "nor a handle");
-  assert.equal(new Set(addresses).size, 5, "nor an address");
+test("there are fourteen of them, each distinct", () => {
+  assert.equal(names.length, 14);
+  assert.equal(new Set(names).size, 14, "no two share a name");
+  assert.equal(new Set(handles).size, 14, "nor a handle");
+  assert.equal(new Set(addresses).size, 14, "nor an address");
+});
+
+test("every model a specialist names is in the catalogue", () => {
+  const ids = new Set(JSON.parse(fs.readFileSync(path.join(__dirname, "..", "electron", "catalogue.json"), "utf8")).models.map((m) => m.id));
+  const best = [...roster.matchAll(/bestOn: "([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(best.length, 9, "each specialist names one");
+  for (const b of best) assert.ok(ids.has(b), `${b} is in the catalogue`);
 });
 
 test("every handle matches its name, so neither has to be remembered separately", () => {
@@ -34,9 +41,9 @@ test("the addresses cannot be mistaken for real mailboxes", () => {
   assert.match(flat, /cannot receive mail from the internet/i, "and the file says so");
 });
 
-test("the one without a photograph is drawn as initials, not given an invented face", () => {
+test("the ones without a photograph is drawn as initials, not given an invented face", () => {
   const portraits = [...roster.matchAll(/portrait: ([^,\n]+)/g)].map((m) => m[1].trim());
-  assert.equal(portraits.filter((p) => p === "null").length, 1, "exactly one has no portrait");
+  assert.equal(portraits.filter((p) => p === "null").length, 10, "ten have no portrait");
   assert.equal(portraits.filter((p) => p !== "null").length, 4, "and four do");
   assert.match(flat, /inventing a face for a piece of software/i, "the reason is written down");
 });
@@ -44,7 +51,7 @@ test("the one without a photograph is drawn as initials, not given an invented f
 test("each one asks for only the tools its job needs", () => {
   const toolSets = [...src.matchAll(/tools: \[([^\]]*)\]/g)].map((m) =>
     m[1].split(",").map((t) => t.trim().replace(/"/g, "")).filter(Boolean));
-  assert.equal(toolSets.length, 5);
+  assert.equal(toolSets.length, 14);
   for (const set of toolSets) {
     assert.ok(set.length >= 1 && set.length <= 4, `a narrow set, got ${set.length}`);
     assert.ok(!set.includes("send_email"), "none of them may send mail on its own");

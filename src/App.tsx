@@ -733,9 +733,13 @@ export default function App() {
             <Agents
               installed={installed}
               self={self}
+              onGetModel={() => setView("models")}
               onMessageAssistant={(aid) => {
                 const who = ASSISTANTS.find((x) => x.id === aid);
                 if (!who) return;
+                // A specialist runs on the model it does best on, when that is downloaded.
+                const best = who.bestOn ? installed.find((m) => m.record?.model_id === who.bestOn) : undefined;
+                if (best) setValue(best.file_name);
                 // A chat of their own, opened with their handle already typed:
                 // the chat is with that assistant, not with "the model".
                 const c = newConversation();

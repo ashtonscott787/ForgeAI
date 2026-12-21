@@ -34,9 +34,11 @@ export function Agents({
   installed,
   self,
   onMessageAssistant,
+  onGetModel,
 }: {
   /** Model files actually on disk, so an agent runs on one that exists. */
-  installed: { file_name: string; label: string }[];
+  installed: { file_name: string; label: string; record?: { model_id: string } }[];
+  onGetModel?: () => void;
   self: MachineCapability | null;
   /** Opens a chat with one of the built-in assistants. */
   onMessageAssistant?: (assistantId: string) => void;
@@ -156,7 +158,11 @@ export function Agents({
       </div>
       <div className="scroll">
         <div className="pbody">
-          <AssistantRoster onMessage={(a) => onMessageAssistant?.(a.id)} />
+          <AssistantRoster
+            onMessage={(a) => onMessageAssistant?.(a.id)}
+            has={(id) => installed.some((m) => m.record?.model_id === id)}
+            onGetModel={onGetModel}
+          />
 
           <AgentMap />
 

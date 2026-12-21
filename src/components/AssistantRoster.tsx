@@ -8,7 +8,16 @@ import { ASSISTANTS, type Assistant } from "../lib/assistants";
  * act from picking the third item in a list of configurations, and people are
  * much better at remembering the first.
  */
-export function AssistantRoster({ onMessage }: { onMessage?: (a: Assistant) => void }) {
+export function AssistantRoster({
+  onMessage,
+  has,
+  onGetModel,
+}: {
+  onMessage?: (a: Assistant) => void;
+  /** Whether the model with this catalogue id is downloaded. */
+  has?: (catalogueId: string) => boolean;
+  onGetModel?: () => void;
+}) {
   return (
     <section className="roster" aria-label="Assistants">
       <h3 className="secthead">Your assistants</h3>
@@ -34,8 +43,17 @@ export function AssistantRoster({ onMessage }: { onMessage?: (a: Assistant) => v
             <p className="person-addr" title="An address inside Forge AI. It cannot receive mail from the internet.">
               {a.address}
             </p>
+            {a.bestOn && (
+              <p className="person-addr" title="Messaging this assistant uses this model when it is downloaded.">
+                Best on {a.bestOn}
+                {has && !has(a.bestOn) ? " · not downloaded" : ""}
+              </p>
+            )}
             <div className="person-acts">
               <button className="btn ghost small" onClick={() => onMessage?.(a)}>Message {a.name}</button>
+              {a.bestOn && has && !has(a.bestOn) && onGetModel && (
+                <button className="btn ghost small" onClick={onGetModel}>Get its model</button>
+              )}
             </div>
           </article>
         ))}
