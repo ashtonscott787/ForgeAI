@@ -8,6 +8,10 @@ const { pathToFileURL } = require("node:url");
 function trustedUrl(url, appIndexPath) {
   try {
     const u = new URL(url);
+    // Each window loads the page with exactly ?window=N&fresh=0|1. That query, and only that, is allowed.
+    if (u.hash) return false;
+    if (u.search && !/^\?window=\d{1,4}&fresh=[01]$/.test(u.search)) return false;
+    u.search = "";
     return u.protocol === "file:" && u.href === pathToFileURL(appIndexPath).href;
   } catch {
     return false;
