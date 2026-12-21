@@ -32,6 +32,7 @@ const search = require("./search.cjs");
 const environment = require("./environment.cjs");
 const mcpClient = require("./mcp-client.cjs");
 const connectClaude = require("./connect-claude.cjs");
+const gitOps = require("./git.cjs");
 // Keyless lookups leave through Electron's network stack, so they follow the system proxy.
 openWeb.useTransport((url, { timeoutMs, maxBytes, userAgent }) => new Promise((resolve, reject) => {
   const req = electronNet.request({ method: "GET", url, redirect: "error" });
@@ -722,6 +723,51 @@ function register(win) {
     try { return await fn(a || {}); } catch (e) { throw new Error(e?.message || String(e)); }
   });
   h("preview_register", ({ html }) => preview.register(html));
+
+  // ── code: git and GitHub on repositories the person opened ──
+  // The renderer names a repository by path, but only one chosen through the
+  // folder dialog (and so listed in code_repos) is accepted.
+  // Kept in a file of its own, not settings.json: the renderer saves settings
+  // whole, so a list there could be written by the page rather than added to
+  // only by the folder dialog.
+  const reposFile = () => path.join(root(), "code-repos.json");
+  const loadRepos = () => { try { const l = JSON.parse(fs.readFileSync(reposFile(), "utf8")); return Array.isArray(l) ? l.filter((x) => typeof x === "string") : []; } catch { return []; } };
+  const saveRepos = (l) => { fs.writeFileSync(reposFile(), JSON.stringify(l, null, 2)); return l; };
+  const knownRepo = (repo) => {
+    const p = path.resolve(String(repo || ""));
+    if (!loadRepos().includes(p)) throw new Error("Open that repository in the Code view first.");
+    return p;
+  };
+  h("code_repos", () => loadRepos().filter((p) => fs.existsSync(p)));
+  h("code_open", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: "Open a git repository" });
+    if (canceled || !filePaths?.[0]) return { cancelled: true };
+    const repo = await gitOps.open(filePaths[0]);
+    return { repo, repos: saveRepos([repo, ...loadRepos().filter((x) => x !== repo)].slice(0, 20)) };
+  });
+  h("code_forget", ({ repo }) => saveRepos(loadRepos().filter((x) => x !== repo)));
+  h("code_status", ({ repo }) => gitOps.status(knownRepo(repo)));
+  h("code_diff", ({ repo, file, staged }) => gitOps.diff(knownRepo(repo), file, { staged: Boolean(staged) }));
+  h("code_log", ({ repo, ref, count }) => gitOps.log(knownRepo(repo), { ref, count }));
+  h("code_show", ({ repo, hash }) => gitOps.show(knownRepo(repo), hash));
+  h("code_branches", ({ repo }) => gitOps.branches(knownRepo(repo)));
+  h("code_files", ({ repo }) => gitOps.files(knownRepo(repo)));
+  h("code_read", ({ repo, file }) => gitOps.read(knownRepo(repo), file));
+  h("code_write", ({ repo, file, text }) => gitOps.write(knownRepo(repo), file, text));
+  h("code_stage", ({ repo, paths }) => gitOps.stage(knownRepo(repo), paths));
+  h("code_unstage", ({ repo, paths }) => gitOps.unstage(knownRepo(repo), paths));
+  h("code_discard", ({ repo, file }) => gitOps.discard(knownRepo(repo), file));
+  h("code_commit", ({ repo, message }) => gitOps.commit(knownRepo(repo), message));
+  h("code_pull", ({ repo }) => gitOps.pull(knownRepo(repo)));
+  h("code_push", ({ repo }) => gitOps.push(knownRepo(repo)));
+  h("code_fetch", ({ repo }) => gitOps.fetchAll(knownRepo(repo)));
+  h("code_github", ({ repo }) => gitOps.github(knownRepo(repo)));
+  h("code_reveal", ({ repo }) => shell.openPath(knownRepo(repo)));
+  h("code_open_url", ({ url }) => {
+    const u = new URL(String(url));
+    if (u.protocol !== "https:" || u.hostname !== "github.com") throw new Error("Only github.com links open from here.");
+    return shell.openExternal(u.toString());
+  });
   h("preview_forget", ({ id }) => { preview.forget(id); return null; });
   // What is true right now, for the prompt. The weather is only fetched when
   // the person has set a location themselves; see electron/environment.cjs.
@@ -901,7 +947,7 @@ function register(win) {
   h("provider_manual_remove", ({ provider, id }) => { providerState.removeManual(providerName(provider), String(id)); return providerStatus(); });
 
   const providerRuns = new Map();
-  h("provider_stream", async ({ requestId, provider, model, system, messages }) => {
+  h("provider_stream", async ({ requestId, provider, model, system, messages, maxTokens }) => {
     const p = providerName(provider);
     if (!/^[\w-]{1,64}$/.test(String(requestId || ""))) throw new Error("invalid request id");
     if (providerRuns.has(requestId)) throw new Error("that request is already running");
@@ -923,6 +969,8 @@ function register(win) {
       const result = await providers.stream(p, {
         apiKey: key, model,
         system: typeof system === "string" ? system.slice(0, 20_000) : undefined,
+        // The chat's default stays; the coding assistant asks for room to write whole files.
+        ...(Number.isFinite(maxTokens) ? { maxTokens: Math.min(32_000, Math.max(256, Math.floor(maxTokens))) } : {}),
         messages: clean, signal: ac.signal,
         onToken: (text) => { if (!ac.signal.aborted) wc?.send("provider://token", { requestId, text }); },
       });

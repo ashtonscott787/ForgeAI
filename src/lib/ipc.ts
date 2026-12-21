@@ -451,6 +451,50 @@ export type ProviderId =
   | "deepseek"
   | "ollama"
   | "lmstudio";
+export interface GitFile {
+  path: string;
+  from: string;
+  staged: boolean;
+  unstaged: boolean;
+  kind: string;
+}
+export interface GitStatus {
+  repo: string;
+  name: string;
+  branch: string;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  head: string;
+  files: GitFile[];
+}
+export interface GitCommit {
+  hash: string;
+  short: string;
+  author: string;
+  email: string;
+  date: string;
+  refs: string[];
+  subject: string;
+}
+export interface GitCommitDetail {
+  hash: string;
+  author: string;
+  date: string;
+  message: string;
+  files: { path: string; added: number | null; deleted: number | null }[];
+  patch: string;
+}
+export interface GitHubInfo {
+  available: boolean;
+  why?: string;
+  repo?: string;
+  url?: string;
+  defaultBranch?: string;
+  visibility?: string;
+  pulls?: { number: number; title: string; author: { login: string }; headRefName: string; isDraft: boolean; updatedAt: string; url: string; reviewDecision: string }[];
+  runs?: { databaseId: number; displayTitle: string; workflowName: string; headBranch: string; status: string; conclusion: string; createdAt: string; url: string }[];
+}
 export interface ProviderModel {
   id: string;
   label: string;
@@ -634,6 +678,28 @@ export const api = {
     invoke<{ ok: boolean; file?: string; changed?: boolean; note?: string; why?: string }>("connect_apply", { app: which }),
   connectRemove: (which: string) =>
     invoke<{ ok: boolean; changed?: boolean; note?: string; why?: string }>("connect_remove", { app: which }),
+  // ── Code: git and GitHub on repositories opened through the folder dialog ──
+  codeRepos: () => invoke<string[]>("code_repos"),
+  codeOpen: () => invoke<{ cancelled?: boolean; repo?: string; repos?: string[] }>("code_open"),
+  codeForget: (repo: string) => invoke<string[]>("code_forget", { repo }),
+  codeStatus: (repo: string) => invoke<GitStatus>("code_status", { repo }),
+  codeDiff: (repo: string, file: string, staged = false) => invoke<string>("code_diff", { repo, file, staged }),
+  codeLog: (repo: string, ref = "", count = 80) => invoke<GitCommit[]>("code_log", { repo, ref, count }),
+  codeShow: (repo: string, hash: string) => invoke<GitCommitDetail>("code_show", { repo, hash }),
+  codeBranches: (repo: string) => invoke<{ name: string; current: boolean; upstream: string }[]>("code_branches", { repo }),
+  codeFiles: (repo: string) => invoke<string[]>("code_files", { repo }),
+  codeRead: (repo: string, file: string) => invoke<string | null>("code_read", { repo, file }),
+  codeWrite: (repo: string, file: string, text: string) => invoke<{ path: string }>("code_write", { repo, file, text }),
+  codeStage: (repo: string, paths: string[]) => invoke<GitStatus>("code_stage", { repo, paths }),
+  codeUnstage: (repo: string, paths: string[]) => invoke<GitStatus>("code_unstage", { repo, paths }),
+  codeDiscard: (repo: string, file: string) => invoke<GitStatus>("code_discard", { repo, file }),
+  codeCommit: (repo: string, message: string) => invoke<GitStatus>("code_commit", { repo, message }),
+  codePull: (repo: string) => invoke<GitStatus>("code_pull", { repo }),
+  codePush: (repo: string) => invoke<GitStatus>("code_push", { repo }),
+  codeFetch: (repo: string) => invoke<GitStatus>("code_fetch", { repo }),
+  codeGithub: (repo: string) => invoke<GitHubInfo>("code_github", { repo }),
+  codeReveal: (repo: string) => invoke<string>("code_reveal", { repo }),
+  codeOpenUrl: (url: string) => invoke<void>("code_open_url", { url }),
   /** Other tools Forge AI may connect to over MCP. */
   mcpList: () => invoke<{ id: string; name: string; command: string; args: string[]; enabled: boolean }[]>("mcp_list"),
   mcpSave: (servers: unknown[]) => invoke<unknown[]>("mcp_save", { servers }),
@@ -853,7 +919,7 @@ export const api = {
   providerManualAdd: (provider: ProviderId, id: string) => invoke<ProviderStatus[]>("provider_manual_add", { provider, id }),
   providerManualRemove: (provider: ProviderId, id: string) => invoke<ProviderStatus[]>("provider_manual_remove", { provider, id }),
   /** Streams a cloud reply. Tokens arrive through onProviderToken; the promise resolves with usage at the end. */
-  providerStream: (args: { requestId: string; provider: ProviderId; model: string; system?: string; messages: { role: "user" | "assistant"; content: string }[] }) =>
+  providerStream: (args: { requestId: string; provider: ProviderId; model: string; system?: string; maxTokens?: number; messages: { role: "user" | "assistant"; content: string }[] }) =>
     invoke<ProviderStreamResult>("provider_stream", { ...args }),
   providerCancel: (requestId: string) => invoke<{ cancelled: boolean }>("provider_cancel", { requestId }),
   onProviderToken: (cb: (p: { requestId: string; text: string }) => void) =>

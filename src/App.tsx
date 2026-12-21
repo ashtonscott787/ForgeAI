@@ -6,6 +6,7 @@ import { Browser } from "./views/Browser";
 import { GhostMark } from "./components/GhostMark";
 import { Boot, type BootStage } from "./components/Boot";
 import { ASSISTANTS } from "./lib/assistants";
+import { Code } from "./views/Code";
 import { EMPTY, add as addUsage, describe as describeUsage, money, wouldHaveCost, type Usage } from "./lib/saved";
 import type { BrowserActivity } from "./lib/chat";
 
@@ -49,7 +50,7 @@ import { UpdateCard } from "./components/UpdateCard";
 import { markFor } from "./components/Marks";
 import "./styles.css";
 
-type View = "chat" | "mail" | "people" | "agents" | "systems" | "models" | "memory" | "integrations" | "setup" | "settings";
+type View = "chat" | "code" | "mail" | "people" | "agents" | "systems" | "models" | "memory" | "integrations" | "setup" | "settings";
 
 const DEFAULT_SETTINGS: Settings = {
   theme: "system",
@@ -556,6 +557,7 @@ export default function App() {
             {(
               [
                 ["chat", "Chat"],
+                ["code", "Code"],
                 ["mail", "Mail"],
                 ["people", "People"],
                 ["agents", "Agents"],
@@ -775,6 +777,10 @@ export default function App() {
               </aside>
             )}
             </div>
+          </section>
+
+          <section className={`view${view === "code" ? " active" : ""}`}>
+            <Code models={models} installedFiles={installed.map((m) => m.file_name)} value={value} />
           </section>
 
           <section className={`view${view === "mail" ? " active" : ""}`}>
