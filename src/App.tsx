@@ -109,6 +109,9 @@ export default function App() {
   // The browser pane belongs to a conversation, so switching chats keeps each one's pane as it was.
   const [panes, setPanes] = useState<Record<string, boolean>>({});
   const [convQuery, setConvQuery] = useState("");
+  // Chats open beside the main one (at most two more), and the model each uses.
+  const [split, setSplit] = useState<string[]>([]);
+  const [splitModels, setSplitModels] = useState<Record<string, string>>({});
   const [paneUrl, setPaneUrl] = useState<{ url: string; at: number } | null>(null);
   useEffect(() => {
     if (!inTauri) return;
@@ -165,6 +168,19 @@ export default function App() {
   }, [convos]);
   const active: Conversation = convos.find((c) => c.id === activeId) ?? convos[0] ?? newConversation();
   useEffect(() => saveConversations(convos), [convos]);
+  /** The chats beside the main one that still exist and are not the main one. */
+  const splitConvos = useMemo(
+    () => split.filter((id) => id !== activeId).map((id) => convos.find((c) => c.id === id)).filter((c): c is Conversation => Boolean(c)),
+    [split, convos, activeId],
+  );
+  /** Opens a new chat beside the ones on screen, up to three in all. */
+  const addPane = () => {
+    if (splitConvos.length >= 2) return;
+    const c = newConversation(space);
+    setConvos((l) => [c, ...l]);
+    setSplit((l) => [...l.filter((id) => id !== activeId), c.id]);
+    setView("chat");
+  };
   // Writes name their conversation, so a reply that finishes after a switch lands where it started.
   const setMessagesFor = useCallback(
     (convId: string, m: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) =>
@@ -436,6 +452,62 @@ export default function App() {
     void api.setSettings(next).catch(() => undefined);
   }, [value, settings]);
 
+
+  /**
+   * One chat, for the main pane or one beside it. Up to three are side by side,
+   * each with its own conversation and model. Only the main one takes what the
+   * browser or another view hands over.
+   */
+  const chatFor = (conv: Conversation, main: boolean) => (
+      <Chat
+        key={conv.id}
+              models={models}
+              installed={installed}
+              onEngineChange={setEngine}
+              value={main ? value : (splitModels[conv.id] ?? value)}
+              configurations={configurations}
+              engine={engine}
+              health={health}
+              self={self}
+              onModelChange={main ? setValue : (v) => setSplitModels((p) => ({ ...p, [conv.id]: v }))}
+              onConfigurationChange={(v, c) => setConfigurations((p) => ({ ...p, [v]: c }))}
+              onGoto={setView}
+              // The tier's own context when nothing was chosen, so the
+              // meter measures against the window the engine was actually
+              // given rather than a number nobody set.
+              contextSize={settings.context_size ?? self?.tier_settings?.context ?? 8192}
+              showThinking={settings.show_thinking === true}
+              onOpenPane={(url) => {
+                setPanes((p) => ({ ...p, [activeId]: true }));
+                setPaneUrl({ url, at: Date.now() });
+              }}
+              messages={conv.messages}
+              canUndoCompact={Boolean(conv.before?.length)}
+              onBeforeCompact={(m) => setConvos((l) => l.map((c) => (c.id === conv.id ? { ...c, before: m } : c)))}
+              onUndoCompact={() =>
+                setConvos((l) =>
+                  l.map((c) =>
+                    c.id === conv.id && c.before?.length
+                      ? { ...c, messages: c.before, before: undefined, updated: Date.now() }
+                      : c,
+                  ),
+                )
+              }
+              conversationId={conv.id}
+              handoff={main ? handoff : null}
+              onHandoffUsed={main ? () => setHandoff(null) : undefined}
+              providers={providers}
+              onMessagesFor={setMessagesFor}
+              onUsage={(prompt, completion) => setUsage((u) => addUsage(u, prompt, completion))}
+              onReplyFinished={(cid) => {
+                // Only a chat you are not looking at can be unseen.
+                if ((cid === activeId || split.includes(cid)) && view === "chat") return;
+                setConvos((l) => l.map((c) => (c.id === cid ? { ...c, unseen: Date.now() } : c)));
+              }}
+              environment={envBrief}
+            />
+  );
+
   return (
     <>
       {bootVisible && (
@@ -627,52 +699,40 @@ export default function App() {
             >
               🌐
             </button>
-            <Chat
-              models={models}
-              installed={installed}
-              onEngineChange={setEngine}
-              value={value}
-              configurations={configurations}
-              engine={engine}
-              health={health}
-              self={self}
-              onModelChange={setValue}
-              onConfigurationChange={(v, c) => setConfigurations((p) => ({ ...p, [v]: c }))}
-              onGoto={setView}
-              // The tier's own context when nothing was chosen, so the
-              // meter measures against the window the engine was actually
-              // given rather than a number nobody set.
-              contextSize={settings.context_size ?? self?.tier_settings?.context ?? 8192}
-              showThinking={settings.show_thinking === true}
-              onOpenPane={(url) => {
-                setPanes((p) => ({ ...p, [activeId]: true }));
-                setPaneUrl({ url, at: Date.now() });
-              }}
-              messages={active.messages}
-              canUndoCompact={Boolean(active.before?.length)}
-              onBeforeCompact={(m) => setConvos((l) => l.map((c) => (c.id === activeId ? { ...c, before: m } : c)))}
-              onUndoCompact={() =>
-                setConvos((l) =>
-                  l.map((c) =>
-                    c.id === activeId && c.before?.length
-                      ? { ...c, messages: c.before, before: undefined, updated: Date.now() }
-                      : c,
-                  ),
-                )
-              }
-              conversationId={activeId}
-              handoff={handoff}
-              onHandoffUsed={() => setHandoff(null)}
-              providers={providers}
-              onMessagesFor={setMessagesFor}
-              onUsage={(prompt, completion) => setUsage((u) => addUsage(u, prompt, completion))}
-              onReplyFinished={(cid) => {
-                // Only a chat you are not looking at can be unseen.
-                if (cid === activeId && view === "chat") return;
-                setConvos((l) => l.map((c) => (c.id === cid ? { ...c, unseen: Date.now() } : c)));
-              }}
-              environment={envBrief}
-            />
+            <button
+              type="button"
+              className="split-toggle"
+              disabled={splitConvos.length >= 2}
+              title={splitConvos.length >= 2 ? "Three chats are open" : "Open another chat beside this one"}
+              aria-label="Open another chat beside this one"
+              onClick={addPane}
+            >
+              ◫
+            </button>
+            <div className={`chat-multi n${1 + splitConvos.length}`}>
+              <div className="chat-cell">
+                {splitConvos.length > 0 && (
+                  <div className="cell-head">
+                    <span className="cell-title" title={active.title}>{active.title}</span>
+                    <span className="cell-main">Main</span>
+                  </div>
+                )}
+                {chatFor(active, true)}
+              </div>
+              {splitConvos.map((c) => (
+                <div className="chat-cell" key={c.id}>
+                  <div className="cell-head">
+                    <span className="cell-title" title={c.title}>{c.title}</span>
+                    <button className="linkbtn" title="Make this the main chat" onClick={() => {
+                      setSplit((l) => l.map((x) => (x === c.id ? activeId : x)));
+                      setActiveId(c.id);
+                    }}>Main</button>
+                    <button className="linkbtn" aria-label={`Close ${c.title}`} title="Close this pane (the chat is kept)" onClick={() => setSplit((l) => l.filter((x) => x !== c.id))}>✕</button>
+                  </div>
+                  {chatFor(c, false)}
+                </div>
+              ))}
+            </div>
             {panes[activeId] && (
               <div
                 className={`pane-grip${gripping ? " dragging" : ""}`}

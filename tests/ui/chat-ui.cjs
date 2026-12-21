@@ -148,6 +148,20 @@ async function scenario(name, server, fn) {
     assert.equal(await page.locator(".mentions").count(), 0);
   });
 
+  await scenario("up to three chats sit side by side, each its own, and one can become the main chat", server, async (page) => {
+    const split = page.getByLabel("Open another chat beside this one");
+    await split.click();
+    await split.click();
+    assert.equal(await page.locator(".chat-multi .chat-cell").count(), 3, "three panes");
+    assert.ok(await split.isDisabled(), "and no fourth");
+    assert.equal(await page.locator('.chat-cell textarea[placeholder^="Ask anything"]').count(), 3, "each with its own composer");
+    if (process.env.FORGE_SHOT) await page.screenshot({ path: process.env.FORGE_SHOT });
+    await page.locator(".chat-cell").nth(2).getByRole("button", { name: "Main" }).click();
+    assert.equal(await page.locator(".chat-multi .chat-cell").count(), 3, "swapping keeps all three");
+    await page.locator(".chat-cell").nth(1).getByRole("button", { name: /^Close/ }).click();
+    assert.equal(await page.locator(".chat-multi .chat-cell").count(), 2, "closing one leaves two");
+  });
+
   server.close();
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
