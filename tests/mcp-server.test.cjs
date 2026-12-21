@@ -157,3 +157,12 @@ test("forge_knowledge searches the packs on this computer, offline, and names th
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("forge_ask builds the engine's command line from the machine's tier, as the window does", () => {
+  const { machineForEngine } = require("../electron/mcp-server.cjs");
+  const engineArgs = require("../electron/engine-args.cjs");
+  const m = machineForEngine();
+  assert.ok(m.tier_settings && Number(m.tier_settings.context) > 0, "a context length, not undefined");
+  const plan = engineArgs.planEngine({ modelPath: "/m.gguf", port: 1234, settings: {}, machine: m, apiKey: "k" });
+  assert.ok(plan.all.includes("--ctx-size") || plan.all.some((a) => /ctx/.test(a)), "the plan names a context size");
+});

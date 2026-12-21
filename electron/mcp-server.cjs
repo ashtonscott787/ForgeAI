@@ -116,6 +116,29 @@ const freePort = () => new Promise((res, rej) => {
 
 let engine = null; // { proc, port, file }
 
+/**
+ * The machine as the engine's command line needs it: the tier's settings with
+ * the GPU layers filled in, as the window works them out (electron/main.cjs).
+ * describeMachine alone has no tier_settings, and planEngine read
+ * tier_settings.context from it, so forge_ask failed before the engine started.
+ * A tier chosen by hand in the app's settings is honoured here too.
+ */
+function machineForEngine(m = hardware.describeMachine()) {
+  let override = null;
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(dataDir(), "settings.json"), "utf8"));
+    override = s.tier_override ? hardware.tierById(s.tier_override) : null;
+  } catch { /* no settings yet */ }
+  const tier = hardware.settingsFor(override || hardware.tierById(m.tier), m.accelerated);
+  return {
+    ...m,
+    gpu_name: m.gpu?.name,
+    gpu_kind: m.gpu?.kind,
+    tier_is_override: Boolean(override),
+    tier_settings: tier,
+  };
+}
+
 async function engineFor(file) {
   if (engine && engine.file === file) return engine;
   if (engine) stopEngine();
@@ -133,7 +156,7 @@ async function engineFor(file) {
   // line with a fixed --ctx-size 4096 and nothing else, so a ten-thousand
   // token prompt through Claude Code failed against a context a sixth the
   // size the window would have given it.
-  const machine = hardware.describeMachine();
+  const machine = machineForEngine();
   const plan = engineArgs.planEngine({
     modelPath: model,
     port,
@@ -509,6 +532,6 @@ function serve(input = process.stdin, output = process.stdout) {
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { stopEngine(); process.exit(0); });
 }
 
-module.exports = { TOOLS, handle, call, serve, models, modelsDir, engineDir, stopEngine };
+module.exports = { TOOLS, handle, call, serve, models, modelsDir, engineDir, stopEngine, machineForEngine };
 
 if (require.main === module) serve();
