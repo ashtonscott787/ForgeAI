@@ -80,6 +80,9 @@ function promptFrom(messages) {
 /** Words that mean the network, not Claude, failed: these are the ones that fall back to a local model. */
 const NETWORK = /ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|network|connection error|unable to connect|fetch failed|offline|getaddrinfo/i;
 
+/** Words that mean this account's plan has run out for now. */
+const LIMIT = /rate limit|usage limit|limit reached|hit your (?:\w+ )*limit|out of (?:extra )?usage|limit (?:will )?resets?/i;
+
 class ClaudeCodeError extends Error {
   constructor(message, kind) { super(message); this.name = "ProviderError"; this.kind = kind; }
 }
@@ -88,7 +91,7 @@ class ClaudeCodeError extends Error {
  * Streams one answer. Resolves { tokens, stopReason, usage }, as providers.cjs does.
  * `spawnFn` is for tests.
  */
-function stream({ model = "default", system, messages, maxTokens, signal, onToken, timeoutMs = 10 * 60_000, spawnFn = spawn, binary }) {
+function streamOnce({ model = "default", system, messages, maxTokens, signal, onToken, timeoutMs = 10 * 60_000, spawnFn = spawn, binary, env = {} }) {
   const where = binary ? { found: true, path: binary } : find();
   if (!where.found) return Promise.reject(new ClaudeCodeError(where.why, "unsupported"));
   const args = [
@@ -104,7 +107,7 @@ function stream({ model = "default", system, messages, maxTokens, signal, onToke
     let child;
     try {
       // A neutral folder, so no project's CLAUDE.md is read into the answer.
-      child = spawnFn(where.path, args, { cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "forge-ai" } });
+      child = spawnFn(where.path, args, { cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, ...env, CLAUDE_CODE_ENTRYPOINT: "forge-ai" } });
     } catch (e) {
       return reject(new ClaudeCodeError(`Claude Code could not start: ${e.message}`, "unsupported"));
     }
@@ -150,7 +153,7 @@ function stream({ model = "default", system, messages, maxTokens, signal, onToke
         if (/log ?in|logged out|not authenticated|invalid api key|\/login|OAuth/i.test(said)) {
           return reject(new ClaudeCodeError(`Claude Code is not signed in. Open a terminal, run claude, and sign in with your Claude account. (${said})`, "auth"));
         }
-        if (/rate limit|usage limit|limit reached/i.test(said)) return reject(new ClaudeCodeError(`Your Claude plan's limit was reached: ${said}`, "rate_limit"));
+        if (LIMIT.test(said)) return reject(Object.assign(new ClaudeCodeError(`Your Claude plan's limit was reached: ${said}`, "rate_limit"), { streamed: tokens > 0 }));
         if (NETWORK.test(said)) return reject(new ClaudeCodeError(`Claude could not be reached: ${said}`, "network"));
         return reject(new ClaudeCodeError(`Claude Code said: ${said}`, "server"));
       });
@@ -165,7 +168,7 @@ function stream({ model = "default", system, messages, maxTokens, signal, onToke
 async function test({ binary } = {}) {
   const where = binary ? { found: true, path: binary } : find({ refresh: true });
   if (!where.found) throw new ClaudeCodeError(where.why, "unsupported");
-  await stream({ model: "haiku", messages: [{ role: "user", content: "Reply with the single word: ready" }], binary: where.path, timeoutMs: 90_000 });
+  await stream({ model: "haiku", messages: [{ role: "user", content: "Reply with the single word: ready" }], binary: where.path, timeoutMs: 90_000, env: accounts ? accounts.envFor(accounts.order()[0]) : {} });
   return { models: MODELS };
 }
 
@@ -179,7 +182,7 @@ async function test({ binary } = {}) {
  */
 const AGENT_TOOLS = ["Read", "Glob", "Grep", "Edit", "MultiEdit", "Write", "NotebookEdit"];
 
-function agent({ repo, task, model = "default", onEvent, signal, spawnFn = spawn, binary, timeoutMs = 30 * 60_000 }) {
+function agentOnce({ repo, task, model = "default", onEvent, signal, spawnFn = spawn, binary, timeoutMs = 30 * 60_000, env = {} }) {
   const where = binary ? { found: true, path: binary } : find();
   if (!where.found) return Promise.reject(new ClaudeCodeError(where.why, "unsupported"));
   const args = [
@@ -195,7 +198,7 @@ function agent({ repo, task, model = "default", onEvent, signal, spawnFn = spawn
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawnFn(where.path, args, { cwd: repo, windowsHide: true, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "forge-ai" } });
+      child = spawnFn(where.path, args, { cwd: repo, windowsHide: true, env: { ...process.env, ...env, CLAUDE_CODE_ENTRYPOINT: "forge-ai" } });
     } catch (e) {
       return reject(new ClaudeCodeError(`Claude Code could not start: ${e.message}`, "unsupported"));
     }
@@ -237,6 +240,7 @@ function agent({ repo, task, model = "default", onEvent, signal, spawnFn = spawn
         }
         const said = String((result && (result.result || result.error)) || err || `Claude Code stopped (exit ${code}).`).trim().slice(0, 600);
         if (/log ?in|not authenticated|invalid api key|\/login|OAuth/i.test(said)) return reject(new ClaudeCodeError(`Claude Code is not signed in. Run claude in a terminal and sign in. (${said})`, "auth"));
+        if (LIMIT.test(said)) return reject(new ClaudeCodeError(`Your Claude plan's limit was reached: ${said}`, "rate_limit"));
         if (NETWORK.test(said)) return reject(new ClaudeCodeError(`Claude could not be reached: ${said}`, "network"));
         return reject(new ClaudeCodeError(`Claude Code said: ${said}`, "server"));
       });
@@ -246,4 +250,41 @@ function agent({ repo, task, model = "default", onEvent, signal, spawnFn = spawn
   });
 }
 
-module.exports = { MODELS, find, stream, agent, test, promptFrom, candidates, NETWORK, AGENT_TOOLS };
+// ── accounts ────────────────────────────────────────────────
+// With claude-accounts.cjs in use, each run goes out under the active account,
+// and one that has reached its plan's limit hands the run to the next.
+let accounts = null;
+const switched = new Set();
+function useAccounts(a) { accounts = a; }
+function onSwitched(fn) { switched.add(fn); return () => switched.delete(fn); }
+
+async function withAccounts(runOnce) {
+  if (!accounts) return runOnce({});
+  const tried = new Set();
+  let id = accounts.order()[0];
+  for (;;) {
+    tried.add(id);
+    try {
+      return await runOnce(accounts.envFor(id));
+    } catch (e) {
+      // Half an answer is not retried under another account: it would be said twice.
+      if (e?.kind !== "rate_limit" || e.streamed) throw e;
+      const next = accounts.exhaust(id, e.message);
+      if (!next || tried.has(next)) throw e;
+      for (const fn of switched) { try { fn({ from: id, to: next }); } catch { /* a closed window */ } }
+      id = next;
+    }
+  }
+}
+
+/** Streams one answer under the active account (tests pass `binary` and run once, as before). */
+function stream(args) {
+  if (args.binary || args.env) return streamOnce(args);
+  return withAccounts((env) => streamOnce({ ...args, env }));
+}
+function agent(args) {
+  if (args.binary || args.env) return agentOnce(args);
+  return withAccounts((env) => agentOnce({ ...args, env }));
+}
+
+module.exports = { MODELS, find, stream, agent, test, promptFrom, candidates, NETWORK, LIMIT, AGENT_TOOLS, useAccounts, onSwitched, withAccounts };

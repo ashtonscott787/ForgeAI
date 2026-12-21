@@ -1,7 +1,7 @@
 // Forge AI desktop shell (Electron). Mirrors the Tauri command surface so the
 // same React frontend runs unchanged. Inference is the bundled llama.cpp
 // `llama-server`, bound to 127.0.0.1 on a free port.
-const { app, BrowserWindow, ipcMain, screen, shell, session, dialog, protocol, net: electronNet, Tray, Menu, clipboard, nativeImage } = require("electron");
+const { app, BrowserWindow, ipcMain, screen, shell, session, dialog, protocol, net: electronNet, Tray, Menu, clipboard, nativeImage, globalShortcut } = require("electron");
 const preview = require("./preview.cjs");
 
 // Generated pages load from this scheme, with their own policy. Must be declared before the app is ready.
@@ -32,6 +32,8 @@ const search = require("./search.cjs");
 const environment = require("./environment.cjs");
 const mcpClient = require("./mcp-client.cjs");
 const connectClaude = require("./connect-claude.cjs");
+const claudeAccounts = require("./claude-accounts.cjs");
+const roles = require("./roles.cjs");
 const gitOps = require("./git.cjs");
 const serverMode = require("./server-mode.cjs");
 // Keyless lookups leave through Electron's network stack, so they follow the system proxy.
@@ -171,6 +173,8 @@ const DEFAULTS = {
   share_enabled: false,
   /** Start as the model server only: an icon in the menu bar, no window, sharing on. */
   server_mode: false,
+  /** Set when "Don't ask again" was ticked on the offer to move Forge AI into Applications. */
+  skip_move_prompt: false,
   share_port: 11435,
   share_mesh: false,
   share_token: null,
@@ -560,6 +564,18 @@ async function ensureEngine({ modelFile }) {
   return startEngine({ modelFile });
 }
 let win = null;
+const setWin = (w) => { win = w; };
+const getWin = () => win;
+/** Every Forge AI window open now. `win` is the one last in front: dialogs open over it. */
+const windows = new Set();
+/** Sends to every window: what the engine, a download or the shell is doing belongs to all of them. */
+const everyone = {
+  webContents: {
+    send(channel, payload) {
+      for (const w of windows) { try { if (!w.isDestroyed()) w.webContents.send(channel, payload); } catch { /* closing */ } }
+    },
+  },
+};
 async function startEngine({ modelFile }) {
   stopEngine();
   // Translocation alone is not a reason to refuse. macOS runs a quarantined app from a read-only
@@ -697,7 +713,7 @@ async function startEngine({ modelFile }) {
         /* not listening yet */
       }
       try {
-        win?.webContents.send("engine://loading", { seconds: Math.round((Date.now() - started) / 1000), tail: logTail(2) });
+        everyone.webContents.send("engine://loading", { seconds: Math.round((Date.now() - started) / 1000), tail: logTail(2) });
       } catch {
         /* the window may be gone */
       }
@@ -800,12 +816,14 @@ async function startTray() {
 
 /** The full app, opened from the menu bar (or a second launch). */
 function openWindow() {
-  const existing = BrowserWindow.getAllWindows()[0];
+  const existing = win && !win.isDestroyed() ? win : [...windows][0];
   if (existing) { if (existing.isMinimized()) existing.restore(); existing.show(); existing.focus(); return existing; }
   if (process.platform === "darwin") app.dock?.show();
-  win = createWindow();
-  win.on("closed", () => { win = null; if (tray && process.platform === "darwin") app.dock?.hide(); });
-  return win;
+  const w = createWindow();
+  win = w;
+  // Serving from the menu bar: once the last window closes, the Dock icon goes with it.
+  w.on("closed", () => { if (!windows.size && tray && process.platform === "darwin") app.dock?.hide(); });
+  return w;
 }
 
 // ── IPC ─────────────────────────────────────────────────────
@@ -813,7 +831,9 @@ function register() {
   const h = (name, fn) => ipcMain.handle("forge:" + name, async (e, a) => {
     // Every command comes from the app page itself, or it is refused.
     if (!isTrustedSender(e, path.join(__dirname, "..", "dist", "index.html"))) throw new Error("refused: this message did not come from the Forge AI window");
-    try { return await fn(a || {}); } catch (e) { throw new Error(e?.message || String(e)); }
+    // What this machine was set up to do is checked here, for every command, not only by hiding buttons.
+    if (!roles.allows(name)) throw new Error(roles.refusal(name));
+    try { return await fn(a || {}, e); } catch (err) { throw new Error(err?.message || String(err)); }
   });
   h("preview_register", ({ html }) => preview.register(html));
 
@@ -829,16 +849,47 @@ function register() {
   const knownRepo = (repo) => {
     const p = path.resolve(String(repo || ""));
     if (!loadRepos().includes(p)) throw new Error("Open that repository in the Code view first.");
+    const allowed = roles.status().projects;
+    if (allowed.length && !allowed.includes(path.basename(p))) throw new Error(`This Forge AI is set up for ${allowed.join(", ")} only.`);
     return p;
   };
-  h("code_repos", () => loadRepos().filter((p) => fs.existsSync(p)));
+  h("code_repos", () => {
+    const allowed = roles.status().projects;
+    return loadRepos().filter((p) => fs.existsSync(p) && (!allowed.length || allowed.includes(path.basename(p))));
+  });
   h("code_open", async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: "Open a git repository" });
     if (canceled || !filePaths?.[0]) return { cancelled: true };
     const repo = await gitOps.open(filePaths[0]);
-    return { repo, repos: saveRepos([repo, ...loadRepos().filter((x) => x !== repo)].slice(0, 20)) };
+    return { repo, repos: saveRepos([repo, ...loadRepos().filter((x) => x !== repo)].slice(0, 40)) };
   });
   h("code_forget", ({ repo }) => saveRepos(loadRepos().filter((x) => x !== repo)));
+  // Moving between Forge AI, VS Code and the Claude app: each opens on the same project.
+  h("code_open_in", async ({ repo, app: which }) => {
+    const r = knownRepo(repo);
+    const fileUrl = (scheme) => `${scheme}://file${process.platform === "win32" ? "/" : ""}${r.split(path.sep).map(encodeURIComponent).join("/")}`;
+    if (which === "vscode") await shell.openExternal(fileUrl("vscode"));
+    else if (which === "cursor") await shell.openExternal(fileUrl("cursor"));
+    else if (which === "claude") await shell.openExternal("claude://");
+    else if (which === "finder") shell.showItemInFolder(r);
+    else throw new Error("unknown app");
+    return true;
+  });
+  // Projects found in the usual folders. Adding one is only ever one of these,
+  // found by the main process: the page cannot name any other folder.
+  h("code_projects", () => {
+    const known = new Set(loadRepos());
+    const allowed = roles.status().projects;
+    return gitOps.findProjects().filter((p) => !allowed.length || allowed.includes(p.name)).map((p) => ({ ...p, added: known.has(p.path) }));
+  });
+  h("code_add", async ({ repo }) => {
+    const p = path.resolve(String(repo || ""));
+    if (!gitOps.findProjects().some((x) => x.path === p)) throw new Error("That folder isn't one of the projects found on this computer. Use Open a folder… instead.");
+    const allowed = roles.status().projects;
+    if (allowed.length && !allowed.includes(path.basename(p))) throw new Error(`This Forge AI is set up for ${allowed.join(", ")} only.`);
+    const r = await gitOps.open(p);
+    return { repo: r, repos: saveRepos([r, ...loadRepos().filter((x) => x !== r)].slice(0, 40)) };
+  });
   h("code_status", ({ repo }) => gitOps.status(knownRepo(repo)));
   h("code_diff", ({ repo, file, staged }) => gitOps.diff(knownRepo(repo), file, { staged: Boolean(staged) }));
   h("code_log", ({ repo, ref, count }) => gitOps.log(knownRepo(repo), { ref, count }));
@@ -847,6 +898,8 @@ function register() {
   h("code_files", ({ repo }) => gitOps.files(knownRepo(repo)));
   h("code_read", ({ repo, file }) => gitOps.read(knownRepo(repo), file));
   h("code_write", ({ repo, file, text }) => gitOps.write(knownRepo(repo), file, text));
+  h("code_open_file", ({ repo, file }) => gitOps.openForEdit(knownRepo(repo), file));
+  h("code_save_file", ({ repo, file, text, mtime }) => gitOps.saveFromEdit(knownRepo(repo), file, String(text ?? ""), Number(mtime)));
   h("code_stage", ({ repo, paths }) => gitOps.stage(knownRepo(repo), paths));
   h("code_unstage", ({ repo, paths }) => gitOps.unstage(knownRepo(repo), paths));
   h("code_discard", ({ repo, file }) => gitOps.discard(knownRepo(repo), file));
@@ -858,12 +911,12 @@ function register() {
   // Claude Code working in the repository itself, with file tools only. Its edits land in the working tree.
   const claudeRuns = new Map();
   h("code_claude_status", () => require("./claude-code.cjs").find({ refresh: true }));
-  h("code_claude_run", async ({ repo, task, model, runId }) => {
+  h("code_claude_run", async ({ repo, task, model, runId }, ev) => {
     const r = knownRepo(repo);
     if (!/^[\w-]{1,64}$/.test(String(runId || ""))) throw new Error("invalid run id");
     const ac = new AbortController();
     claudeRuns.set(runId, ac);
-    const send = (ev) => { try { BrowserWindow.getAllWindows()[0]?.webContents.send("code://claude", { runId, ...ev }); } catch { /* window gone */ } };
+    const send = (x) => { try { if (!ev.sender.isDestroyed()) ev.sender.send("code://claude", { runId, ...x }); } catch { /* window gone */ } };
     try {
       return await require("./claude-code.cjs").agent({ repo: r, task: String(task || "").slice(0, 20_000), model: typeof model === "string" ? model : "default", signal: ac.signal, onEvent: send });
     } finally {
@@ -871,6 +924,104 @@ function register() {
     }
   });
   h("code_claude_stop", ({ runId }) => { claudeRuns.get(runId)?.abort(); return true; });
+
+  // ── windows and installing ──
+  h("new_window", () => { newWindow(); return true; });
+  h("install_state", () => ({
+    mac: process.platform === "darwin",
+    packaged: app.isPackaged,
+    inApplications: process.platform === "darwin" && app.isPackaged ? app.isInApplicationsFolder() : true,
+    translocated: translocated(),
+  }));
+  h("move_to_applications", () => moveToApplications());
+
+  // ── Claude accounts: each signed in once, in a Claude Code config folder of its own ──
+  const ccBinary = () => require("./claude-code.cjs").find().path;
+  h("claude_accounts", async ({ refresh } = {}) => {
+    if (refresh) {
+      const bin = ccBinary();
+      await Promise.all(claudeAccounts.list().accounts.map((a) => claudeAccounts.refresh(a.id, { binary: bin })));
+    }
+    return claudeAccounts.list();
+  });
+  h("claude_account_add", ({ label }) => claudeAccounts.add(label));
+  h("claude_account_rename", ({ id, label }) => claudeAccounts.rename(String(id), label));
+  h("claude_account_use", ({ id }) => claudeAccounts.use(String(id)));
+  h("claude_account_auto", ({ on }) => claudeAccounts.setAuto(on));
+  h("claude_account_remove", ({ id }) => claudeAccounts.remove(String(id), { binary: ccBinary() }));
+  h("claude_account_login", ({ id, email }, ev) => claudeAccounts.login(String(id), {
+    binary: ccBinary(),
+    email: typeof email === "string" ? email : undefined,
+    onLine: (line) => { try { if (!ev.sender.isDestroyed()) ev.sender.send("claude://login", { id, line: String(line).slice(0, 2000) }); } catch { /* window gone */ } },
+  }));
+  h("claude_account_code", ({ id, code }) => claudeAccounts.sendCode(String(id), String(code || "").slice(0, 400)));
+  h("claude_account_cancel", ({ id }) => claudeAccounts.cancelLogin(String(id)));
+
+  // ── who this Forge AI is set up for ──
+  h("role_status", () => roles.status());
+  h("role_change", (a) => {
+    const r = roles.change({ role: String(a.role), pin: a.pin, newPin: a.newPin, name: a.name });
+    everyone.webContents.send("role://changed", r);
+    return r;
+  });
+  // Makes a setup file for someone else: their role and PIN, the packs, agents and projects they get.
+  h("setup_make", async (a) => {
+    const packIds = Array.isArray(a.packs) ? a.packs.map(String) : [];
+    const agentIds = Array.isArray(a.agents) ? a.agents.map(String) : [];
+    const packs = packIds.map((id) => JSON.parse(knowledge.exportPack(readPack(id))));
+    const agentList = agentIds.map((id) => readAgent(id));
+    // Agents carry the packs they read; any not in the file are dropped from them.
+    const kept = new Set(packIds);
+    const agentsOut = agentList.map((ag) => JSON.parse(agents.exportAgent({ ...ag, packs: (ag.packs || []).filter((x) => kept.has(x)) })));
+    const text = roles.makeSetup({
+      name: a.name, role: a.role, pin: a.pin, by: whoWeAre(),
+      projects: Array.isArray(a.projects) ? a.projects.map(String) : [],
+      connect: Array.isArray(a.connect) ? a.connect.map(String) : [],
+      packs, agents: agentsOut,
+    });
+    const safe = String(a.name || "someone").replace(/[^\w .-]+/g, "_").slice(0, 60) || "someone";
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: path.join(app.getPath("downloads"), `${safe}.forgesetup`),
+      filters: [{ name: "Forge AI setup", extensions: ["forgesetup"] }],
+    });
+    if (canceled || !filePath) return { cancelled: true };
+    fs.writeFileSync(filePath, text, { encoding: "utf8", mode: 0o600 });
+    return { saved: filePath, bytes: Buffer.byteLength(text) };
+  });
+  // Uses a setup file someone sent: imports its packs and agents, sets the role, adds its projects, connects its apps.
+  h("setup_apply", async ({ pin } = {}) => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "Forge AI setup", extensions: ["forgesetup", "json"] }] });
+    if (canceled || !filePaths?.[0]) return { cancelled: true };
+    const setup = roles.readSetup(fs.readFileSync(filePaths[0], "utf8"));
+    if (roles.status().role !== "full" && !roles.pinOk(pin)) throw new Error("This Forge AI is already set up for someone. Enter its PIN to replace that.");
+    const idMap = new Map();
+    let packCount = 0, agentCount = 0;
+    for (const raw of setup.packs) {
+      const pack = knowledge.importPack(JSON.stringify(raw));
+      // The same pack again replaces the one from last time, rather than sitting beside it.
+      for (const old of listPacks()) if (old && old.name === pack.name) { try { fs.rmSync(packPath(old.id)); } catch { /* gone */ } }
+      writePack(pack);
+      if (raw && typeof raw.id === "string") idMap.set(raw.id, pack.id);
+      packCount++;
+    }
+    for (const raw of setup.agents) {
+      const ag = agents.importAgent(JSON.stringify({ ...raw, packs: (raw.packs || []).map((x) => idMap.get(x)).filter(Boolean) }));
+      for (const old of listAgents()) if (old && old.name === ag.name) { try { fs.rmSync(path.join(agentsDir(), `${old.id}.json`)); } catch { /* gone */ } }
+      writeAgent(ag);
+      agentCount++;
+    }
+    const r = roles.applyRole(setup, { pin });
+    const found = gitOps.findProjects().filter((p) => setup.projects.includes(p.name)).map((p) => p.path);
+    if (found.length) saveRepos([...found, ...loadRepos().filter((x) => !found.includes(x))].slice(0, 40));
+    const connected = [];
+    for (const which of setup.connect) { try { connectClaude.connect(which, whoWeAre()); connected.push(which); } catch { /* that app isn't installed */ } }
+    everyone.webContents.send("role://changed", r);
+    return {
+      ...r, by: setup.by, packs: packCount, agents: agentCount, connected,
+      projectsFound: found.map((p) => path.basename(p)),
+      projectsMissing: setup.projects.filter((n) => !found.some((p) => path.basename(p) === n)),
+    };
+  });
   h("code_reveal", ({ repo }) => shell.openPath(knownRepo(repo)));
   h("code_open_url", ({ url }) => {
     const u = new URL(String(url));
@@ -941,7 +1092,12 @@ function register() {
   h("detect_hardware", hardware);
   h("cpu_label", cpuLabel);
   h("get_settings", () => settings);
-  h("set_settings", ({ settings: s }) => { settings = { ...DEFAULTS, ...s }; saveSettings(settings); });
+  h("set_settings", ({ settings: s }, ev) => {
+    settings = { ...DEFAULTS, ...s };
+    saveSettings(settings);
+    // Another window saving its settings whole must not undo this one's: each is told.
+    for (const w of windows) { try { if (w.webContents !== ev.sender && !w.isDestroyed()) w.webContents.send("settings://changed", settings); } catch { /* closing */ } }
+  });
   h("catalogue", () => {
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "catalogue.json"), "utf8"));
     // Each entry carries what its licence actually permits. The names were
@@ -950,7 +1106,7 @@ function register() {
     return { ...raw, models: licences.annotate(raw.models || []) };
   });
   h("installed_models", installed);
-  h("download_model", (a) => downloadModel(win, { dir: modelsDir(), ...a }));
+  h("download_model", (a) => downloadModel(everyone, { dir: modelsDir(), ...a }));
   // Downloads that stopped and were never picked up. Resuming already works;
   // nothing ever said one was sitting there.
   h("partial_downloads", () => transfer.partials(modelsDir()));
@@ -1066,7 +1222,7 @@ function register() {
   h("provider_manual_remove", ({ provider, id }) => { providerState.removeManual(providerName(provider), String(id)); return providerStatus(); });
 
   const providerRuns = new Map();
-  h("provider_stream", async ({ requestId, provider, model, system, messages, maxTokens }) => {
+  h("provider_stream", async ({ requestId, provider, model, system, messages, maxTokens }, ev) => {
     const p = providerName(provider);
     if (!/^[\w-]{1,64}$/.test(String(requestId || ""))) throw new Error("invalid request id");
     if (providerRuns.has(requestId)) throw new Error("that request is already running");
@@ -1083,7 +1239,7 @@ function register() {
     });
     const ac = new AbortController();
     providerRuns.set(requestId, ac);
-    const wc = BrowserWindow.getAllWindows()[0]?.webContents;
+    const wc = ev.sender;
     try {
       const result = await providers.stream(p, {
         apiKey: key, model,
@@ -1288,13 +1444,13 @@ function register() {
         ...info,
         installable: false,
         reason:
-          "macOS is running Forge AI from a temporary read-only copy, which happens until the app is moved out of Downloads. Drag Forge AI into your Applications folder, open it from there, and updates will install themselves.",
+          "This copy of Forge AI is running from outside your Applications folder, so it can't update itself. Move it to Applications (it replaces any older copy there) and updates will install themselves.",
       };
     }
     return info;
   });
   h("download_update", async ({ info }) => {
-    const r = await updater.fetchUpdate(info, (p) => win.webContents.send("update://progress", p));
+    const r = await updater.fetchUpdate(info, (p) => everyone.webContents.send("update://progress", p));
     return r;
   });
   h("apply_update", ({ file }) => updater.applyUpdate({ file }));
@@ -2086,7 +2242,7 @@ function register() {
     shellSession = new terminal.Session({
       cwd: where,
       env: process.env,
-      onData: (chunk) => { try { win?.webContents.send("shell://data", { chunk }); } catch { /* window gone */ } },
+      onData: (chunk) => { try { everyone.webContents.send("shell://data", { chunk }); } catch { /* window gone */ } },
     });
     return { ok: true, ...shellState() };
   });
@@ -2275,7 +2431,7 @@ const defaultBrowserStatus = () => ({
 const pendingLinks = [];
 function openLink(url) {
   try { openWeb.checkPageUrl(url); } catch { return; }
-  const w = BrowserWindow.getAllWindows()[0];
+  const w = win && !win.isDestroyed() ? win : null;
   if (!w || !w.webContents || w.webContents.isLoading()) { pendingLinks.push(url); return; }
   w.webContents.send("browser://open", { url });
 }
@@ -2286,27 +2442,41 @@ if (!gotLock) {
 } else {
   app.on("second-instance", (_event, argv) => {
     // A second launch while serving from the menu bar opens the window.
-    if (!BrowserWindow.getAllWindows().length && app.isReady()) openWindow();
-    const w = BrowserWindow.getAllWindows()[0];
-    if (w) { if (w.isMinimized()) w.restore(); w.focus(); }
+    if (app.isReady()) openWindow();
     const link = linkFrom(argv);
     if (link) openLink(link);
   });
 }
 app.on("open-url", (event, url) => { event.preventDefault(); openLink(url); });
 
-function createWindow() {
-  const { workAreaSize } = screen.getPrimaryDisplay();
+let windowCount = 0;
+function createWindow({ fresh = false } = {}) {
+  // A new window opens on the screen the pointer is on, so it can be dragged to another desktop from there.
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const { workAreaSize, workArea } = display;
   const width = Math.min(1280, Math.round(workAreaSize.width * 0.9));
   const height = Math.min(840, Math.round(workAreaSize.height * 0.9));
+  // Later windows step down and across, so they are not exactly on top of the first.
+  const step = (windows.size % 6) * 28;
   const win = new BrowserWindow({
-    width, height, minWidth: 820, minHeight: 560, center: true, show: false,
+    width, height, minWidth: 820, minHeight: 560,
+    x: workArea.x + Math.round((workArea.width - width) / 2) + step,
+    y: workArea.y + Math.round((workArea.height - height) / 2) + step,
+    show: false,
     title: "Forge AI", backgroundColor: "#f6f5f3",
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true },
   });
   win.once("ready-to-show", () => win.show());
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: "deny" }; });
-  win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+  windowCount += 1;
+  // Every window after the first starts on a new chat, rather than on the one already open elsewhere.
+  win.loadFile(path.join(__dirname, "..", "dist", "index.html"), { query: { window: String(windowCount), fresh: fresh ? "1" : "0" } });
+  windows.add(win);
+  win.on("focus", () => { setWin(win); });
+  win.on("closed", () => {
+    windows.delete(win);
+    if (getWin() === win) setWin([...windows][0] || null);
+  });
   // Links received before the page was ready are delivered once it has loaded.
   win.webContents.once("did-finish-load", () => {
     for (const url of pendingLinks.splice(0)) win.webContents.send("browser://open", { url });
@@ -2345,6 +2515,105 @@ app.on("web-contents-created", (_event, contents) => {
   });
 });
 
+/** Another Forge AI window, its own chat and view, to put on another screen or desktop. */
+function newWindow() {
+  if (process.platform === "darwin") app.dock?.show();
+  const w = createWindow({ fresh: true });
+  setWin(w);
+  return w;
+}
+
+function setAppMenu() {
+  const mac = process.platform === "darwin";
+  const template = [
+    ...(mac ? [{ role: "appMenu" }] : []),
+    {
+      label: "File",
+      submenu: [
+        { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => newWindow() },
+        { label: "Use a Setup File…", click: () => openWindow()?.webContents.send("nav://people", null) },
+        { label: "Set Up Someone…", click: () => openWindow()?.webContents.send("nav://people", null) },
+        { type: "separator" },
+        mac ? { role: "close" } : { role: "quit" },
+      ],
+    },
+    { role: "editMenu" },
+    { role: "viewMenu" },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/**
+ * Opened from anywhere but Applications (Downloads, a zip, the disk image), a Mac
+ * app runs from a read-only copy, cannot update itself, and leaves a second
+ * "Forge AI" behind once a copy is put in Applications as well. So the first
+ * thing it does there is offer to move itself, replacing any older copy.
+ */
+async function offerMoveToApplications() {
+  if (process.platform !== "darwin" || !app.isPackaged) return;
+  try { if (app.isInApplicationsFolder()) return; } catch { return; }
+  if (settings.skip_move_prompt) return;
+  const choice = await welcomeWindow();
+  if (!choice.move) {
+    if (choice.never) {
+      settings = { ...settings, skip_move_prompt: true };
+      saveSettings(settings);
+      everyone.webContents.send("settings://changed", settings);
+    }
+    return;
+  }
+  moveToApplications();
+}
+/**
+ * The welcome window: the orb is dragged into Applications (or the button
+ * pressed) and Forge AI moves itself there. Resolves with what was chosen;
+ * closing it is "not now".
+ */
+function welcomeWindow() {
+  return new Promise((resolve) => {
+    const w = new BrowserWindow({
+      width: 560, height: 420, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      titleBarStyle: "hidden", backgroundColor: "#181615", show: false, center: true, title: "Welcome to Forge AI",
+      webPreferences: { preload: path.join(__dirname, "welcome-preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    let settled = false;
+    const done = (c) => {
+      if (settled) return;
+      settled = true;
+      ipcMain.removeListener("welcome:choice", onChoice);
+      resolve(c);
+      if (!w.isDestroyed()) w.close();
+    };
+    const onChoice = (e, c) => { if (e.sender === w.webContents) done({ move: Boolean(c?.move), never: Boolean(c?.never) }); };
+    ipcMain.on("welcome:choice", onChoice);
+    w.on("closed", () => done({ move: false, never: false }));
+    w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    w.webContents.on("will-navigate", (e) => e.preventDefault());
+    w.once("ready-to-show", () => { w.show(); w.focus(); });
+    w.loadFile(path.join(__dirname, "welcome.html"));
+  });
+}
+
+function moveToApplications() {
+  try {
+    return app.moveToApplicationsFolder({
+      conflictHandler: (kind) => {
+        // An older copy in Applications is replaced. One that is running there right now is
+        // left alone: quit it first, then move this one.
+        if (kind === "existsAndRunning") {
+          dialog.showMessageBoxSync({ type: "info", message: "Forge AI is already open from Applications.", detail: "Quit the copy that is open from Applications, then try again." });
+          return false;
+        }
+        return true;
+      },
+    });
+  } catch (e) {
+    dialog.showErrorBox("Forge AI", `Forge AI couldn't move itself: ${e instanceof Error ? e.message : String(e)}. Drag it into your Applications folder instead.`);
+    return false;
+  }
+}
+
 app.whenReady().then(() => {
   protocol.handle(preview.SCHEME, (req) => {
     const r = preview.respond(req.url);
@@ -2370,6 +2639,20 @@ app.whenReady().then(() => {
     cb({ responseHeaders: h, statusLine: d.method === "OPTIONS" ? "HTTP/1.1 204 No Content" : d.statusLine });
   });
   register();
+  setAppMenu();
+  // ⌘⌥F (Ctrl+Alt+F) from any app brings Forge AI to the front, the way the Claude app has its own key.
+  try { globalShortcut.register("CommandOrControl+Alt+F", () => { const w = openWindow(); w?.show(); w?.focus(); app.focus?.({ steal: true }); }); } catch { /* taken by another app */ }
+  claudeAccounts.load(root());
+  roles.load(root());
+  require("./claude-code.cjs").useAccounts(claudeAccounts);
+  // Every window shows which account is in use, and says so when one ran out and the next took over.
+  claudeAccounts.onChange(() => everyone.webContents.send("claude://accounts", claudeAccounts.list()));
+  require("./claude-code.cjs").onSwitched(({ from, to }) => {
+    const l = claudeAccounts.list().accounts;
+    const name = (id) => l.find((a) => a.id === id)?.label || id;
+    everyone.webContents.send("claude://switched", { from: name(from), to: name(to) });
+  });
+  void offerMoveToApplications();
   if (serverMode.wanted(process.argv, settings)) {
     // The server only: the menu bar icon, the engine and the shared address. No window until asked for.
     if (process.platform === "darwin") app.dock?.hide();
@@ -2380,13 +2663,13 @@ app.whenReady().then(() => {
   }
   reminders.load(root(), (r, late) => {
     try {
-      win.webContents.send("reminder://fired", { reminder: r, late });
+      (win && !win.isDestroyed() ? win : everyone).webContents.send("reminder://fired", { reminder: r, late });
     } catch {
       /* the window may be gone; the notification already fired */
     }
   });
   reminders.schedule();
-  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) openWindow(); });
+  app.on("activate", () => { if (windows.size === 0) openWindow(); });
 });
 /**
  * Closing the app stops lending this machine out.
@@ -2410,4 +2693,5 @@ app.on("window-all-closed", () => {
   if (tray) return;
   stopEngine(); stopWorker(); stopShell(); reminders.stop(); app.quit();
 });
+app.on("will-quit", () => { try { globalShortcut.unregisterAll(); } catch { /* not ready */ } });
 app.on("before-quit", () => { stopEngine(); stopWorker(); stopShell(); });

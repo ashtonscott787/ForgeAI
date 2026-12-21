@@ -14,6 +14,7 @@ export function UpdateCard({
   onLater,
   onSkip,
   onReveal,
+  onMove,
 }: {
   info: UpdateInfo;
   progress: UpdateProgress | null;
@@ -23,6 +24,8 @@ export function UpdateCard({
   onLater: () => void;
   onSkip: () => void;
   onReveal?: () => void;
+  /** Offered when this copy can't update because it isn't in Applications: Forge AI moves itself there. */
+  onMove?: () => void;
 }) {
   const pct = progress && progress.total > 0 ? Math.min(100, (progress.received / progress.total) * 100) : 0;
 
@@ -74,9 +77,15 @@ export function UpdateCard({
 
       {phase === "idle" && (
         <div className="uactions">
-          <button className="primary" disabled={!info.installable} onClick={onUpdate}>
-            Update now
-          </button>
+          {!info.installable && onMove ? (
+            <button className="primary" onClick={onMove}>
+              Move to Applications
+            </button>
+          ) : (
+            <button className="primary" disabled={!info.installable} onClick={onUpdate}>
+              Update now
+            </button>
+          )}
           <button className="ghostbtn" onClick={onLater}>
             Remind me later
           </button>

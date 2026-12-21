@@ -156,8 +156,46 @@ async function branches(dir) {
 /** The tracked files, for the coding assistant to choose from. */
 async function files(dir) {
   const repo = await open(dir);
-  const r = await git(repo, ["ls-files", "-z"]);
-  return r.out.split("\0").filter(Boolean).slice(0, 20_000);
+  // Tracked files and new ones not yet added, as an editor's file tree shows them (ignored ones left out).
+  const r = await git(repo, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+  return [...new Set(r.out.split("\0").filter(Boolean))].slice(0, 20_000);
+}
+
+/** The most an editor opens whole. Anything bigger opens read only, so a save can never cut it short. */
+const EDIT_MAX = 2_000_000;
+
+/** One file for the editor: its text, when it last changed, and whether it can be saved back. */
+async function openForEdit(dir, file) {
+  const repo = await open(dir);
+  const rel = inside(repo, file);
+  const full = path.join(repo, rel);
+  if (!fs.existsSync(full)) return { path: rel, missing: true, text: "", mtime: 0, readOnly: true };
+  const st = fs.statSync(full);
+  if (!st.isFile()) throw new Error(`${rel} is not a file.`);
+  const fd = fs.openSync(full, "r");
+  const buf = Buffer.alloc(Math.min(st.size, EDIT_MAX));
+  try { fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
+  if (buf.includes(0)) return { path: rel, binary: true, text: "", mtime: st.mtimeMs, readOnly: true, size: st.size };
+  const truncated = st.size > EDIT_MAX;
+  return { path: rel, text: buf.toString("utf8"), mtime: st.mtimeMs, readOnly: truncated, truncated, size: st.size };
+}
+
+/**
+ * Saves the editor's text. `mtime` is when the file had last changed as the
+ * editor opened it: if it has changed since (an assistant, another editor, a
+ * pull), the save is refused rather than overwriting that change.
+ */
+async function saveFromEdit(dir, file, text, mtime) {
+  const repo = await open(dir);
+  const rel = inside(repo, file);
+  if (rel === ".git" || rel.startsWith(".git/")) throw new Error("Forge AI does not write inside .git.");
+  const full = path.join(repo, rel);
+  if (fs.existsSync(full) && Number.isFinite(mtime) && mtime > 0 && Math.abs(fs.statSync(full).mtimeMs - mtime) > 1) {
+    throw Object.assign(new Error(`${rel} changed on disk since you opened it.`), { code: "CHANGED" });
+  }
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, String(text));
+  return { path: rel, mtime: fs.statSync(full).mtimeMs };
 }
 
 /** One file's text, from the working tree, capped. */
@@ -266,7 +304,41 @@ async function github(dir) {
   };
 }
 
+/**
+ * Git projects in the places people keep them (~/code, ~/Code, ~/Developer,
+ * ~/Projects, ~/src, ~/GitHub, ~/Documents/GitHub), two folders deep, newest
+ * first. Only folders holding a .git are listed; nothing is read inside them.
+ */
+function findProjects(home = require("node:os").homedir(), { max = 200 } = {}) {
+  const roots = ["code", "Code", "Developer", "Projects", "projects", "src", "GitHub", "repos", path.join("Documents", "GitHub")]
+    .map((r) => path.join(home, r));
+  const seen = new Set();
+  const out = [];
+  const isRepo = (d) => { try { return fs.existsSync(path.join(d, ".git")); } catch { return false; } };
+  const kids = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules").map((e) => path.join(d, e.name)); } catch { return []; } };
+  const add = (d) => {
+    let real;
+    try { real = fs.realpathSync(d); } catch { return; }
+    if (seen.has(real.toLowerCase())) return;
+    seen.add(real.toLowerCase());
+    let mtime = 0;
+    try { mtime = fs.statSync(path.join(real, ".git")).mtimeMs; } catch { /* still listed */ }
+    out.push({ path: real, name: path.basename(real), parent: path.basename(path.dirname(real)), mtime });
+  };
+  for (const r of roots) {
+    if (isRepo(r)) { add(r); continue; }
+    for (const a of kids(r)) {
+      if (out.length >= max) break;
+      if (isRepo(a)) { add(a); continue; }
+      for (const b of kids(a)) { if (isRepo(b)) add(b); if (out.length >= max) break; }
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime);
+}
+
 module.exports = {
+  findProjects,
+  openForEdit, saveFromEdit, EDIT_MAX,
   open, inside, status, diff, log, show, branches, files, read, write,
   stage, unstage, discard, commit, pull, push, fetchAll, github, LIMITS,
 };

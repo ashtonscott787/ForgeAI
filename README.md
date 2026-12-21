@@ -7,10 +7,10 @@ no cloud inference, no data leaving the machine. macOS and Windows.
 
 | | |
 | --- | --- |
-| **macOS** (Apple Silicon) | [Forge-AI-macOS-arm64.zip](https://github.com/ashtonscott787/ForgeAI/releases/latest/download/Forge-AI-macOS-arm64.zip) |
+| **macOS** (Apple Silicon) | [Forge-AI-macOS-arm64.dmg](https://github.com/ashtonscott787/ForgeAI/releases/latest/download/Forge-AI-macOS-arm64.dmg) |
 | **Windows** (64-bit) | [Forge-AI-Windows-Setup.exe](https://github.com/ashtonscott787/ForgeAI/releases/latest/download/Forge-AI-Windows-Setup.exe) |
 
-The links above always resolve to the newest release, currently **0.8.0**.
+The links above always resolve to the newest release, currently **0.9.0**.
 
 > **Use 0.5.3 or newer on macOS.** The 0.5.2 macOS build shipped an engine
 > missing 104 library links, so no model would start — the error read
@@ -18,12 +18,12 @@ The links above always resolve to the newest release, currently **0.8.0**.
 > to publish a macOS app whose engine cannot load. The Windows build was never
 > affected.
 
-**On macOS, move Forge AI into your Applications folder before opening it.**
-Neither build is code-signed, so macOS warns once on first launch: right-click
-the app and choose Open. Opened straight from Downloads or from the disk image,
-macOS runs it as a read-only temporary copy, in which Forge AI can neither
-update itself nor start the engine, and it will tell you so. On Windows choose
-More info, then Run anyway. `site/download.html` is a download page with the
+**On macOS, open the disk image and drag Forge AI onto Applications.** The
+window shows where. Neither build is code-signed, so macOS warns once on first
+launch: right-click the app and choose Open. Opened from anywhere else (the disk
+image, Downloads, an unzipped copy), Forge AI offers to move itself into
+Applications, replacing any older copy there, so you never end up with two. On
+Windows choose More info, then Run anyway. `site/download.html` is a download page with the
 same links.
 
 > **Status: 0.5.3, early.** Everything under *What works* has been built and
@@ -34,6 +34,31 @@ same links.
 > Everything under *Not built yet* is absent rather than stubbed.
 
 ## What works
+
+- **Several Claude accounts, each signed in once.** Add each Claude account
+  (Settings › Claude accounts) and Claude Code keeps every sign-in, in a config
+  folder of its own. Switch from the title bar, or let Forge AI move to the next
+  account when one reaches its plan's limit. A run that stopped before answering
+  is asked again under the next account; half an answer never is.
+- **Code like an editor.** Projects found in ~/code, ~/Code, ~/Developer and the
+  like, opened with one click; a file tree, editor tabs (⌘S saves, and a file
+  changed on disk since is never overwritten without asking), source control,
+  history, GitHub, and a chat beside it marked Cloud or Local. One click opens
+  the same project in VS Code, Cursor or the Claude app, and ⌘⌥F brings Forge AI
+  back from anywhere.
+- **As many windows as you like** (File › New Window, ⌘⇧N), each with its own
+  chat, to spread across screens and desktops. Chats, settings and the Claude
+  account stay in step between them.
+- **Setting someone up.** Settings › People makes a setup file for a worker:
+  *Ask questions*, *Developer (limited)* or full access, locked with a PIN, with
+  the knowledge packs, agents, projects and connections (the Claude app, VS
+  Code) you pick. They open it with File › Use a Setup File and sign in to
+  Claude with their own account. The role is enforced for every command in the
+  main process; it is guard rails for the people using it, not protection from
+  someone who administers the computer.
+- **Installs itself properly on a Mac.** The disk image shows where to drag it,
+  and a copy opened from anywhere else offers to move itself into Applications,
+  replacing an older copy, so there is never a second Forge AI.
 
 - **Reminders** in plain language — "at 7pm", "in two hours", "every Friday at
   9am" — with native notifications, recurring schedules and snooze. A reminder

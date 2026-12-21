@@ -27,18 +27,68 @@ const ago = (iso: string) => {
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 };
 
-export function Code({ models, installedFiles, value }: { models: LocalModel[]; installedFiles: string[]; value: string }) {
+/** A chat as the Code view lists it. */
+export interface CodeChat { id: string; title: string; kind: "cloud" | "local" | "new"; model: string; updated: number; unseen?: number }
+
+/** What the editor holds for one open file. */
+interface Ed { text: string; saved: string; mtime: number; readOnly: boolean; note?: string; conflict?: boolean; binary?: boolean }
+
+type Activity = "projects" | "files" | "scm" | "chats";
+type Project = { path: string; name: string; parent: string; mtime: number; added: boolean };
+
+interface TreeNode { name: string; path: string; dirs: Map<string, TreeNode>; files: string[] }
+function buildTree(paths: string[]): TreeNode {
+  const root: TreeNode = { name: "", path: "", dirs: new Map(), files: [] };
+  for (const p of paths) {
+    const parts = p.split("/");
+    let n = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const name = parts[i]!;
+      let d = n.dirs.get(name);
+      if (!d) { d = { name, path: parts.slice(0, i + 1).join("/"), dirs: new Map(), files: [] }; n.dirs.set(name, d); }
+      n = d;
+    }
+    n.files.push(p);
+  }
+  return root;
+}
+
+export function Code({ models, installedFiles, value, chats, chatId, onPickChat, onNewChat, renderChat }: {
+  models: LocalModel[];
+  installedFiles: string[];
+  value: string;
+  chats?: CodeChat[];
+  chatId?: string | null;
+  onPickChat?: (id: string) => void;
+  onNewChat?: () => void;
+  renderChat?: (id: string) => React.ReactNode;
+}) {
   const [repos, setRepos] = useState<string[]>([]);
   const [repo, setRepo] = useState<string>("");
   const [st, setSt] = useState<GitStatus | null>(null);
   const [side, setSide] = useState<Side>("changes");
+  const [activity, setActivity] = useState<Activity>(() => (localStorage.getItem("forge.code.activity") as Activity) || "files");
+  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem("forge.code.chat") !== "0");
   const [viewer, setViewer] = useState<Viewer>({ kind: "assistant" });
+  /** Open editor tabs, by path, and which tab is in front: "assistant", "viewer" or a path. */
+  const [openPaths, setOpenPaths] = useState<string[]>([]);
+  const [tab, setTab] = useState<string>("assistant");
+  const [eds, setEds] = useState<Record<string, Ed>>({});
+  const [files, setFiles] = useState<string[]>([]);
+  const [filter, setFilter] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [log, setLog] = useState<GitCommit[]>([]);
   const [gh, setGh] = useState<GitHubInfo | null>(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const loadProjects = useCallback(() => void api.codeProjects().then(setProjects).catch(() => setProjects([])), []);
+  useEffect(loadProjects, [loadProjects]);
+
+  useEffect(() => { try { localStorage.setItem("forge.code.activity", activity); } catch { /* ignore */ } }, [activity]);
+  useEffect(() => { try { localStorage.setItem("forge.code.chat", chatOpen ? "1" : "0"); } catch { /* ignore */ } }, [chatOpen]);
 
   useEffect(() => {
     void api.codeRepos().then((l) => { setRepos(l); if (l[0]) setRepo(l[0]); }).catch(() => undefined);
@@ -54,10 +104,16 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
     }
   }, [repo]);
 
+  const refreshFiles = useCallback(async () => {
+    if (!repo) return;
+    try { setFiles(await api.codeFiles(repo)); } catch { setFiles([]); }
+  }, [repo]);
+
   useEffect(() => {
-    setSt(null); setLog([]); setGh(null);
+    setSt(null); setLog([]); setGh(null); setFiles([]); setOpenPaths([]); setEds({}); setTab("assistant"); setExpanded(new Set());
     void refresh();
-  }, [repo, refresh]);
+    void refreshFiles();
+  }, [repo, refresh, refreshFiles]);
 
   // The working tree changes under us (an editor, the assistant, a terminal): look again when the window comes back.
   useEffect(() => {
@@ -66,6 +122,8 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
     const t = window.setInterval(on, 8000);
     return () => { window.removeEventListener("focus", on); window.clearInterval(t); };
   }, [refresh]);
+  // New files show in the tree once git sees them.
+  useEffect(() => { void refreshFiles(); }, [st?.files.length, refreshFiles]);
 
   useEffect(() => {
     if (!repo) return;
@@ -91,6 +149,7 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
     try {
       const d = await api.codeDiff(repo, path, staged);
       setViewer({ kind: "file", path, staged, lines: patchLines(d) });
+      setTab("viewer");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -100,13 +159,66 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
     try {
       const detail = await api.codeShow(repo, hash);
       setViewer({ kind: "commit", detail, lines: patchLines(detail.patch) });
+      setTab("viewer");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
   }
 
+  /** Opens a file in an editor tab (or brings its tab to the front). */
+  async function edit(path: string) {
+    setOpenPaths((l) => (l.includes(path) ? l : [...l, path]));
+    setTab(path);
+    if (eds[path]) return;
+    try {
+      const f = await api.codeOpenFile(repo, path);
+      setEds((m) => ({
+        ...m,
+        [path]: {
+          text: f.text, saved: f.text, mtime: f.mtime, readOnly: f.readOnly, binary: f.binary,
+          note: f.binary ? "A binary file: not shown." : f.truncated ? "Too large to edit here: shown read only, cut short." : f.missing ? "This file is not on disk." : undefined,
+        },
+      }));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function save(path: string, force = false) {
+    const e = eds[path];
+    if (!e || e.readOnly) return;
+    try {
+      const r = await api.codeSaveFile(repo, path, e.text, force ? 0 : e.mtime);
+      setEds((m) => ({ ...m, [path]: { ...m[path]!, saved: m[path]!.text, mtime: r.mtime, conflict: false, note: undefined } }));
+      void refresh();
+    } catch (x) {
+      const text = x instanceof Error ? x.message : String(x);
+      if (/changed on disk/i.test(text)) setEds((m) => ({ ...m, [path]: { ...m[path]!, conflict: true, note: "This file changed on disk since you opened it." } }));
+      else setErr(text);
+    }
+  }
+
+  async function reload(path: string) {
+    const f = await api.codeOpenFile(repo, path);
+    setEds((m) => ({ ...m, [path]: { text: f.text, saved: f.text, mtime: f.mtime, readOnly: f.readOnly, binary: f.binary } }));
+  }
+
+  function closeTab(path: string) {
+    const e = eds[path];
+    if (e && e.text !== e.saved && !window.confirm(`${path} has changes that are not saved. Close it anyway?`)) return;
+    setOpenPaths((l) => l.filter((p) => p !== path));
+    setEds((m) => { const n = { ...m }; delete n[path]; return n; });
+    if (tab === path) setTab(openPaths.filter((p) => p !== path).pop() ?? "assistant");
+  }
+
   const staged = st?.files.filter((f) => f.staged) ?? [];
   const unstaged = st?.files.filter((f) => f.unstaged) ?? [];
+  const changedKind = useMemo(() => new Map((st?.files ?? []).map((f) => [f.path, f.kind])), [st]);
+  const tree = useMemo(() => buildTree(files), [files]);
+  const matches = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? files.filter((f) => f.toLowerCase().includes(q)).slice(0, 300) : null;
+  }, [files, filter]);
 
   async function writeMessage() {
     if (!staged.length) return;
@@ -126,34 +238,166 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
     }
   }
 
+  const openRepo = () => void api.codeOpen().then((r) => { if (r.repo) { setRepos(r.repos ?? []); setRepo(r.repo); setActivity("files"); loadProjects(); } }).catch((x) => setErr(String(x?.message ?? x)));
+  /** One click: a project found on this computer is added and opened. */
+  const openProject = (p: string) => {
+    if (repos.includes(p)) { setRepo(p); setActivity("files"); return; }
+    void api.codeAdd(p).then((r) => { setRepos(r.repos); setRepo(r.repo); setActivity("files"); loadProjects(); }).catch((x) => setErr(String(x?.message ?? x)));
+  };
+  const nameOf = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  const parentOf = (p: string) => p.split(/[\\/]/).slice(-2, -1)[0] ?? "";
+  const projectList = (
+    <div className="wb-projects">
+      {(projects ?? []).map((p) => (
+        <button key={p.path} className={`wb-proj${p.path === repo ? " on" : ""}`} title={p.path} onClick={() => openProject(p.path)}>
+          <span className="wb-proj-icon" aria-hidden>{p.name.slice(0, 1).toUpperCase()}</span>
+          <span className="wb-proj-text"><b>{p.name}</b><span className="hint">{p.parent} · {p.path.replace(/^\/Users\/[^/]+/, "~")}</span></span>
+          {p.path === repo ? <span className="wb-proj-tag">Open</span> : repos.includes(p.path) ? <span className="wb-proj-tag dim">Added</span> : null}
+        </button>
+      ))}
+      {projects && !projects.length && <p className="hint">No git projects found in ~/code, ~/Code, ~/Developer or ~/Projects.</p>}
+      {!projects && <p className="hint">Looking for your projects…</p>}
+      <button className="ghostbtn small" onClick={openRepo}>Open another folder…</button>
+    </div>
+  );
+
+  const chatPanel = chatOpen && renderChat && chatId ? (
+    <aside className="wb-chat" aria-label="Chat">
+      <div className="wb-chat-head">
+        <select aria-label="Chat" value={chatId} onChange={(e) => (e.target.value === "__new" ? onNewChat?.() : onPickChat?.(e.target.value))}>
+          {(chats ?? []).map((c) => <option key={c.id} value={c.id}>{c.title}{c.kind !== "new" ? ` · ${c.kind === "cloud" ? "Cloud" : "Local"}` : ""}</option>)}
+          <option value="__new">+ New chat</option>
+        </select>
+        <button className="linkbtn" title="Hide the chat" aria-label="Hide the chat" onClick={() => setChatOpen(false)}>✕</button>
+      </div>
+      <div className="wb-chat-body">{renderChat(chatId)}</div>
+    </aside>
+  ) : null;
+
   if (!repo) {
     return (
-      <div className="code-empty">
-        <h2>Code</h2>
-        <p className="hint">Open a git repository to see its changes, history and GitHub, and to have a model change files for you to review.</p>
-        <button className="btn primary" onClick={() => void api.codeOpen().then((r) => { if (r.repo) { setRepos(r.repos ?? []); setRepo(r.repo); } }).catch((e) => setErr(String(e?.message ?? e)))}>
-          Open a repository…
-        </button>
-        {err && <p className="sheet-bad">{err}</p>}
+      <div className={`codev wb${chatPanel ? " withchat" : ""}`}>
+        <div className="code-empty">
+          <h2>Pick a project</h2>
+          <p className="hint">Your git projects on this computer. One click opens its files, changes, history and GitHub, with a chat beside it.</p>
+          {projectList}
+          {err && <p className="sheet-bad">{err}</p>}
+        </div>
+        {chatPanel}
       </div>
     );
   }
 
+  const front = openPaths.includes(tab) ? eds[tab] : undefined;
+
+  const renderDir = (n: TreeNode, depth: number): React.ReactNode => (
+    <>
+      {[...n.dirs.values()].sort((a, b) => a.name.localeCompare(b.name)).map((d) => {
+        const open = expanded.has(d.path);
+        return (
+          <li key={`d:${d.path}`}>
+            <button className="wb-row dir" style={{ paddingLeft: 8 + depth * 12 }} aria-expanded={open}
+              onClick={() => setExpanded((s) => { const x = new Set(s); if (x.has(d.path)) x.delete(d.path); else x.add(d.path); return x; })}>
+              <span className="wb-caret">{open ? "▾" : "▸"}</span>{d.name}
+            </button>
+            {open && <ul>{renderDir(d, depth + 1)}</ul>}
+          </li>
+        );
+      })}
+      {n.files.sort((a, b) => a.localeCompare(b)).map((p) => {
+        const k = changedKind.get(p);
+        return (
+          <li key={p}>
+            <button className={`wb-row${tab === p ? " on" : ""}${k ? ` k-${k.replace(" ", "-")}` : ""}`} style={{ paddingLeft: 20 + depth * 12 }} title={p} onClick={() => void edit(p)}>
+              {p.split("/").pop()}{k && <span className="wb-mark">{k[0]!.toUpperCase()}</span>}
+            </button>
+          </li>
+        );
+      })}
+    </>
+  );
+
   return (
-    <div className="codev">
+    <div className={`codev wb${chatPanel ? " withchat" : ""}`}>
+      <nav className="wb-bar" aria-label="Code panels">
+        {([
+          ["projects", "Projects", "⌂"],
+          ["files", "Explorer", "▤"],
+          ["scm", `Source control${st?.files.length ? ` (${st.files.length})` : ""}`, "⎇"],
+          ["chats", "Chats", "☰"],
+        ] as const).map(([id, label, icon]) => (
+          <button key={id} className={activity === id ? "on" : ""} title={label} aria-label={label} aria-pressed={activity === id} onClick={() => setActivity(id)}>
+            {icon}{id === "scm" && st?.files.length ? <span className="wb-badge">{st.files.length}</span> : null}
+          </button>
+        ))}
+        <span className="wb-spacer" />
+        <button className={chatOpen ? "on" : ""} title={chatOpen ? "Hide the chat" : "Show the chat"} aria-label={chatOpen ? "Hide the chat" : "Show the chat"} onClick={() => setChatOpen((o) => !o)}>💬</button>
+      </nav>
       <aside className="code-side">
         <div className="code-repo">
-          <select aria-label="Repository" value={repo} onChange={(e) => {
-            if (e.target.value === "__open") {
-              void api.codeOpen().then((r) => { if (r.repo) { setRepos(r.repos ?? []); setRepo(r.repo); } }).catch((x) => setErr(String(x?.message ?? x)));
-            } else setRepo(e.target.value);
-          }}>
-            {repos.map((r) => <option key={r} value={r}>{r.split(/[\\/]/).pop()}</option>)}
-            <option value="__open">Open another…</option>
+          <select aria-label="Project" title={repo} value={repo} onChange={(e) => (e.target.value === "__open" ? openRepo() : e.target.value === "__all" ? setActivity("projects") : setRepo(e.target.value))}>
+            {repos.map((r) => <option key={r} value={r}>{nameOf(r)} — {parentOf(r)}</option>)}
+            <option value="__all">All projects…</option>
+            <option value="__open">Open another folder…</option>
           </select>
           <button className="linkbtn" title="Show in Finder" onClick={() => void api.codeReveal(repo)}>Show</button>
         </div>
-        {st && (
+        <div className="wb-openin" aria-label="Open this project in">
+          <button className="ghostbtn small" title="Open this project in VS Code" onClick={() => void api.codeOpenIn(repo, "vscode").catch((x) => setErr(String(x?.message ?? x)))}>VS Code</button>
+          <button className="ghostbtn small" title="Open this project in Cursor" onClick={() => void api.codeOpenIn(repo, "cursor").catch((x) => setErr(String(x?.message ?? x)))}>Cursor</button>
+          <button className="ghostbtn small" title="Open the Claude app (⌘⌥F comes back here)" onClick={() => void api.codeOpenIn(repo, "claude").catch((x) => setErr(String(x?.message ?? x)))}>Claude</button>
+        </div>
+        {err && <p className="sheet-bad code-msg">{err}</p>}
+        {note && <p className="hint code-msg">{note}</p>}
+
+        {activity === "projects" && (
+          <div className="code-list">
+            <div className="side-label">Projects on this computer</div>
+            {projectList}
+            {repos.includes(repo) && (
+              <button className="linkbtn" title="Take it off this list (nothing on disk changes)" onClick={() => void api.codeForget(repo).then((l) => { setRepos(l); setRepo(l[0] ?? ""); loadProjects(); })}>
+                Remove {nameOf(repo)} from the list
+              </button>
+            )}
+          </div>
+        )}
+
+        {activity === "files" && (
+          <div className="code-list wb-tree">
+            <input className="wb-filter" type="search" aria-label="Find a file" placeholder="Find a file" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            {matches ? (
+              <ul>
+                {matches.map((p) => (
+                  <li key={p}><button className={`wb-row${tab === p ? " on" : ""}`} title={p} onClick={() => void edit(p)}>
+                    {p.split("/").pop()} <span className="code-fdir">{p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ""}</span>
+                  </button></li>
+                ))}
+                {!matches.length && <li className="hint">No file matches.</li>}
+              </ul>
+            ) : (
+              <ul>{renderDir(tree, 0)}</ul>
+            )}
+          </div>
+        )}
+
+        {activity === "chats" && (
+          <div className="code-list">
+            <button className="ghostbtn small" onClick={() => { onNewChat?.(); setChatOpen(true); }}>+ New chat</button>
+            <ul className="code-log">
+              {(chats ?? []).filter((c) => c.kind !== "new").map((c) => (
+                <li key={c.id} className={c.id === chatId ? "on" : ""}>
+                  <button onClick={() => { onPickChat?.(c.id); setChatOpen(true); }}>
+                    <span className="code-subj">{c.title}{c.unseen ? " •" : ""}</span>
+                    <span className="hint"><span className={`wb-kind ${c.kind}`}>{c.kind === "cloud" ? "Cloud" : "Local"}</span> {c.model} · {ago(new Date(c.updated).toISOString())}</span>
+                  </button>
+                </li>
+              ))}
+              {!(chats ?? []).some((c) => c.kind !== "new") && <li className="hint">No chats yet.</li>}
+            </ul>
+          </div>
+        )}
+
+        {activity === "scm" && st && (
           <div className="code-branch">
             <span className="code-br" title={st.upstream ? `Tracks ${st.upstream}` : "No upstream"}>⎇ {st.branch || "(detached)"}</span>
             {st.upstream && <span className="hint">↑{st.ahead} ↓{st.behind}</span>}
@@ -166,17 +410,17 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
             </span>
           </div>
         )}
-        <div className="seg wide" role="tablist">
-          {(["changes", "history", "github"] as const).map((s) => (
-            <button key={s} role="tab" aria-selected={side === s} className={side === s ? "on" : ""} onClick={() => setSide(s)}>
-              {s === "changes" ? `Changes${st?.files.length ? ` ${st.files.length}` : ""}` : s === "history" ? "History" : "GitHub"}
-            </button>
-          ))}
-        </div>
-        {err && <p className="sheet-bad code-msg">{err}</p>}
-        {note && <p className="hint code-msg">{note}</p>}
+        {activity === "scm" && (
+          <div className="seg wide" role="tablist">
+            {(["changes", "history", "github"] as const).map((s) => (
+              <button key={s} role="tab" aria-selected={side === s} className={side === s ? "on" : ""} onClick={() => setSide(s)}>
+                {s === "changes" ? `Changes${st?.files.length ? ` ${st.files.length}` : ""}` : s === "history" ? "History" : "GitHub"}
+              </button>
+            ))}
+          </div>
+        )}
 
-        {side === "changes" && st && (
+        {activity === "scm" && side === "changes" && st && (
           <div className="code-list">
             <div className="code-commit">
               <textarea aria-label="Commit message" placeholder={`Message (commit on ${st.branch})`} value={msg} onChange={(e) => setMsg(e.target.value)} rows={3} />
@@ -200,7 +444,7 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
           </div>
         )}
 
-        {side === "history" && (
+        {activity === "scm" && side === "history" && (
           <ul className="code-list code-log">
             {log.map((c) => (
               <li key={c.hash} className={viewer.kind === "commit" && viewer.detail.hash === c.hash ? "on" : ""}>
@@ -215,7 +459,7 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
           </ul>
         )}
 
-        {side === "github" && (
+        {activity === "scm" && side === "github" && (
           <div className="code-list">
             {!gh && <p className="hint">Asking GitHub…</p>}
             {gh && !gh.available && <p className="hint">{gh.why}</p>}
@@ -252,12 +496,21 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
       </aside>
 
       <main className="code-main">
-        <div className="code-tabs">
-          <button className={viewer.kind === "assistant" ? "on" : ""} onClick={() => setViewer({ kind: "assistant" })}>Assistant</button>
-          {viewer.kind === "file" && <button className="on">{viewer.path}{viewer.staged ? " (staged)" : ""}</button>}
-          {viewer.kind === "commit" && <button className="on">{viewer.detail.hash.slice(0, 7)}</button>}
+        <div className="code-tabs" role="tablist">
+          <button role="tab" aria-selected={tab === "assistant"} className={tab === "assistant" ? "on" : ""} onClick={() => setTab("assistant")}>Assistant</button>
+          {viewer.kind === "file" && <button role="tab" aria-selected={tab === "viewer"} className={tab === "viewer" ? "on" : ""} onClick={() => setTab("viewer")}>Δ {viewer.path.split("/").pop()}{viewer.staged ? " (staged)" : ""}</button>}
+          {viewer.kind === "commit" && <button role="tab" aria-selected={tab === "viewer"} className={tab === "viewer" ? "on" : ""} onClick={() => setTab("viewer")}>{viewer.detail.hash.slice(0, 7)}</button>}
+          {openPaths.map((p) => {
+            const dirty = eds[p] && eds[p]!.text !== eds[p]!.saved;
+            return (
+              <span key={p} className={`code-tab${tab === p ? " on" : ""}`}>
+                <button role="tab" aria-selected={tab === p} title={p} onClick={() => setTab(p)}>{p.split("/").pop()}{dirty ? " ●" : ""}</button>
+                <button className="code-tabx" aria-label={`Close ${p}`} title="Close" onClick={() => closeTab(p)}>×</button>
+              </span>
+            );
+          })}
         </div>
-        <div className={`code-pane${viewer.kind === "assistant" ? " hide" : ""}`}>
+        <div className={`code-pane${tab === "viewer" ? "" : " hide"}`}>
           {viewer.kind === "file" && <Diff lines={viewer.lines} />}
           {viewer.kind === "commit" && (
             <>
@@ -269,11 +522,77 @@ export function Code({ models, installedFiles, value }: { models: LocalModel[]; 
             </>
           )}
         </div>
-        {/* Kept mounted, so a task running in it survives looking at a diff. */}
-        <div className={`code-pane${viewer.kind === "assistant" ? "" : " hide"}`}>
-          <Assistant repo={repo} models={models} installedFiles={installedFiles} initialValue={value} onWritten={() => void refresh()} />
+        {front && openPaths.includes(tab) && (
+          <div className="code-pane wb-edpane">
+            <div className="wb-edhead">
+              <span className="hint" title={tab}>{tab}</span>
+              {front.note && <span className={front.conflict ? "sheet-bad" : "hint"}>{front.note}</span>}
+              {front.conflict && (
+                <>
+                  <button className="ghostbtn small" onClick={() => void reload(tab)}>Load theirs</button>
+                  <button className="ghostbtn small" onClick={() => void save(tab, true)}>Keep mine</button>
+                </>
+              )}
+              <span className="wb-spacer" />
+              {!front.readOnly && (
+                <button className="btn primary small" disabled={front.text === front.saved} onClick={() => void save(tab)}>Save</button>
+              )}
+            </div>
+            {!front.binary && (
+              <Editor
+                key={tab}
+                text={front.text}
+                readOnly={front.readOnly}
+                onChange={(t) => setEds((m) => ({ ...m, [tab]: { ...m[tab]!, text: t } }))}
+                onSave={() => void save(tab)}
+              />
+            )}
+          </div>
+        )}
+        {/* Kept mounted, so a task running in it survives looking at a file. */}
+        <div className={`code-pane${tab === "assistant" ? "" : " hide"}`}>
+          <Assistant repo={repo} models={models} installedFiles={installedFiles} initialValue={value} onWritten={() => { void refresh(); void Promise.all(openPaths.map((p) => (eds[p] && eds[p]!.text === eds[p]!.saved ? reload(p) : null))); }} />
         </div>
       </main>
+      {chatPanel}
+    </div>
+  );
+}
+
+/**
+ * A plain code editor: line numbers, Tab indents, ⌘S / Ctrl+S saves. Text is
+ * never reflowed or re-encoded, so a save writes exactly what is on screen.
+ */
+function Editor({ text, readOnly, onChange, onSave }: { text: string; readOnly: boolean; onChange: (t: string) => void; onSave: () => void }) {
+  const gutter = useRef<HTMLPreElement>(null);
+  const lines = useMemo(() => text.split("\n").length, [text]);
+  const nums = useMemo(() => Array.from({ length: lines }, (_, i) => i + 1).join("\n"), [lines]);
+  return (
+    <div className="wb-editor">
+      <pre className="wb-gutter" ref={gutter} aria-hidden>{nums}</pre>
+      <textarea
+        className="wb-text"
+        aria-label="File contents"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        wrap="off"
+        readOnly={readOnly}
+        value={text}
+        onScroll={(e) => { if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop; }}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); onSave(); return; }
+          if (e.key === "Tab" && !readOnly) {
+            e.preventDefault();
+            const t = e.currentTarget;
+            const a = t.selectionStart, b = t.selectionEnd;
+            const next = t.value.slice(0, a) + "  " + t.value.slice(b);
+            onChange(next);
+            requestAnimationFrame(() => { t.selectionStart = t.selectionEnd = a + 2; });
+          }
+        }}
+      />
     </div>
   );
 }

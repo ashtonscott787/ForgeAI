@@ -30,7 +30,9 @@ export interface Conversation {
   before?: ChatMessage[];
 }
 
-const KEY = "forge.conversations.v1";
+export const KEY = "forge.conversations.v1";
+/** Chats deleted in any window, by id and when, so another window does not write them back. */
+const GONE = "forge.conversations.deleted.v1";
 
 export function loadConversations(): Conversation[] {
   try {
@@ -42,14 +44,65 @@ export function loadConversations(): Conversation[] {
   }
 }
 
+function loadGone(): Record<string, number> {
+  try {
+    const g = JSON.parse(localStorage.getItem(GONE) || "{}") as Record<string, number>;
+    return g && typeof g === "object" ? g : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Records a chat as deleted, for every window. The newest 500 are kept. */
+export function markDeleted(id: string) {
+  try {
+    const g = loadGone();
+    g[id] = Date.now();
+    const keep = Object.entries(g).sort((a, b) => b[1] - a[1]).slice(0, 500);
+    localStorage.setItem(GONE, JSON.stringify(Object.fromEntries(keep)));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/**
+ * Two lists of the same chats, as two windows hold them: each chat as it was
+ * last changed in either, minus any deleted in either. Returns `mine` itself
+ * when nothing differs, so a window that hears about its own write does nothing.
+ */
+export function mergeConversations(mine: Conversation[], stored: Conversation[], gone: Record<string, number> = loadGone()): Conversation[] {
+  const byId = new Map(mine.map((c) => [c.id, c]));
+  let changed = false;
+  const out: Conversation[] = [];
+  for (const c of mine) {
+    if (gone[c.id] && !c.temporary) { changed = true; continue; }
+    const s = stored.find((x) => x.id === c.id);
+    if (s && s.updated > c.updated) { out.push({ ...s, before: c.before }); changed = true; } else out.push(c);
+  }
+  for (const s of stored) {
+    if (byId.has(s.id) || gone[s.id]) continue;
+    out.push(s);
+    changed = true;
+  }
+  return changed ? out.sort((a, b) => b.updated - a.updated) : mine;
+}
+
+let lastWritten: string | null = null;
+
 export function saveConversations(list: Conversation[]) {
   try {
     // `before` is a whole second copy of the conversation and only exists to
     // undo a compaction in this sitting, so it is not written to storage.
-    const keep = list
+    // Merged with what is stored, so a second window's newer chats are kept, not overwritten.
+    // Reading it back costs a parse of the whole history, so only when another window has written since.
+    const cur = localStorage.getItem(KEY);
+    const merged = cur === lastWritten ? list : mergeConversations(list, loadConversations());
+    const keep = merged
       .filter((c) => c.messages.length > 0 && !c.temporary)
       .map(({ before: _before, ...c }) => c);
-    localStorage.setItem(KEY, JSON.stringify(keep));
+    const next = JSON.stringify(keep);
+    if (cur !== next) localStorage.setItem(KEY, next);
+    lastWritten = next;
   } catch {
     /* storage full or unavailable: history is a convenience, never fatal */
   }

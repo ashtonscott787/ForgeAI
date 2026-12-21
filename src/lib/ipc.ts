@@ -179,6 +179,35 @@ export interface Health {
   app_version: string;
 }
 
+export interface ClaudeAccount {
+  id: string;
+  label: string;
+  email: string | null;
+  org: string | null;
+  plan: string | null;
+  /** Null until Claude Code has been asked. */
+  signedIn: boolean | null;
+  /** Claude Code's own sign-in on this computer, as the terminal and VS Code use it. */
+  thisComputer: boolean;
+  /** Out of its plan's limit until then (ms), or null. */
+  exhaustedUntil: number | null;
+}
+export interface ClaudeAccounts { active: string; autoSwitch: boolean; accounts: ClaudeAccount[] }
+export interface EditFile {
+  path: string;
+  text: string;
+  mtime: number;
+  readOnly: boolean;
+  missing?: boolean;
+  binary?: boolean;
+  truncated?: boolean;
+  size?: number;
+}
+export type RoleId = "full" | "developer" | "ask";
+export interface RoleStatus { role: RoleId; label: string; name: string; locked: boolean; projects: string[]; views: string[] | null; set_at: number }
+export interface SetupApplied extends RoleStatus { by: string; packs: number; agents: number; connected: string[]; projectsFound: string[]; projectsMissing: string[] }
+export interface InstallState { mac: boolean; packaged: boolean; inApplications: boolean; translocated: boolean }
+
 export interface Settings {
   theme: "light" | "dark" | "system";
   /** Null means the tier decides, which is the default. */
@@ -197,6 +226,7 @@ export interface Settings {
   update_channel?: "stable" | "beta";
   last_update_check?: number;
   skipped_version?: string | null;
+  skip_move_prompt?: boolean;
   share_enabled?: boolean;
   share_port?: number;
   share_mesh?: boolean;
@@ -684,6 +714,9 @@ export const api = {
     invoke<{ server_mode: boolean; tray: boolean; login_item: boolean }>("server_mode_set", p),
   // ── Code: git and GitHub on repositories opened through the folder dialog ──
   codeRepos: () => invoke<string[]>("code_repos"),
+  codeOpenIn: (repo: string, app: "vscode" | "cursor" | "claude" | "finder") => invoke<boolean>("code_open_in", { repo, app }),
+  codeProjects: () => invoke<{ path: string; name: string; parent: string; mtime: number; added: boolean }[]>("code_projects"),
+  codeAdd: (repo: string) => invoke<{ repo: string; repos: string[] }>("code_add", { repo }),
   codeOpen: () => invoke<{ cancelled?: boolean; repo?: string; repos?: string[] }>("code_open"),
   codeForget: (repo: string) => invoke<string[]>("code_forget", { repo }),
   codeStatus: (repo: string) => invoke<GitStatus>("code_status", { repo }),
@@ -694,6 +727,32 @@ export const api = {
   codeFiles: (repo: string) => invoke<string[]>("code_files", { repo }),
   codeRead: (repo: string, file: string) => invoke<string | null>("code_read", { repo, file }),
   codeWrite: (repo: string, file: string, text: string) => invoke<{ path: string }>("code_write", { repo, file, text }),
+  codeOpenFile: (repo: string, file: string) => invoke<EditFile>("code_open_file", { repo, file }),
+  codeSaveFile: (repo: string, file: string, text: string, mtime: number) =>
+    invoke<{ path: string; mtime: number }>("code_save_file", { repo, file, text, mtime }),
+  newWindow: () => invoke<boolean>("new_window"),
+  roleStatus: () => invoke<RoleStatus>("role_status"),
+  roleChange: (a: { role: RoleId; pin?: string; newPin?: string; name?: string }) => invoke<RoleStatus>("role_change", a),
+  setupMake: (a: { name: string; role: RoleId; pin: string; projects: string[]; packs: string[]; agents: string[]; connect: string[] }) =>
+    invoke<{ cancelled?: boolean; saved?: string; bytes?: number }>("setup_make", a),
+  setupApply: (pin?: string) => invoke<SetupApplied & { cancelled?: boolean }>("setup_apply", { pin }),
+  onNavPeople: (cb: () => void) => listen<null>("nav://people", () => cb()),
+  onRoleChanged: (cb: (r: RoleStatus) => void) => listen<RoleStatus>("role://changed", (e) => cb(e.payload)),
+  installState: () => invoke<InstallState>("install_state"),
+  moveToApplications: () => invoke<boolean>("move_to_applications"),
+  claudeAccounts: (refresh = false) => invoke<ClaudeAccounts>("claude_accounts", { refresh }),
+  claudeAccountAdd: (label: string) => invoke<{ id: string; label: string }>("claude_account_add", { label }),
+  claudeAccountRename: (id: string, label: string) => invoke<ClaudeAccounts>("claude_account_rename", { id, label }),
+  claudeAccountUse: (id: string) => invoke<ClaudeAccounts>("claude_account_use", { id }),
+  claudeAccountAuto: (on: boolean) => invoke<ClaudeAccounts>("claude_account_auto", { on }),
+  claudeAccountRemove: (id: string) => invoke<ClaudeAccounts>("claude_account_remove", { id }),
+  claudeAccountLogin: (id: string, email?: string) => invoke<ClaudeAccounts>("claude_account_login", { id, email }),
+  claudeAccountCode: (id: string, code: string) => invoke<boolean>("claude_account_code", { id, code }),
+  claudeAccountCancel: (id: string) => invoke<boolean>("claude_account_cancel", { id }),
+  onClaudeAccounts: (cb: (a: ClaudeAccounts) => void) => listen<ClaudeAccounts>("claude://accounts", (e) => cb(e.payload)),
+  onClaudeSwitched: (cb: (s: { from: string; to: string }) => void) => listen<{ from: string; to: string }>("claude://switched", (e) => cb(e.payload)),
+  onClaudeLogin: (cb: (s: { id: string; line: string }) => void) => listen<{ id: string; line: string }>("claude://login", (e) => cb(e.payload)),
+  onSettingsChanged: (cb: (s: Settings) => void) => listen<Settings>("settings://changed", (e) => cb(e.payload)),
   codeStage: (repo: string, paths: string[]) => invoke<GitStatus>("code_stage", { repo, paths }),
   codeUnstage: (repo: string, paths: string[]) => invoke<GitStatus>("code_unstage", { repo, paths }),
   codeDiscard: (repo: string, file: string) => invoke<GitStatus>("code_discard", { repo, file }),

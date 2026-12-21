@@ -1,0 +1,123 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+<title>Welcome to Forge AI</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none;
+    font-family: -apple-system, "SF Pro Display", "Segoe UI", sans-serif; color: #f6f2ea;
+    background: linear-gradient(rgba(10,9,8,.35), rgba(10,9,8,.15) 40%, rgba(10,9,8,.55)), url("welcome-bg.jpg") center / cover, #141211; }
+  .drag { position: absolute; inset: 0 0 auto 0; height: 38px; -webkit-app-region: drag; }
+  h1 { position: absolute; top: 40px; left: 0; right: 0; margin: 0; text-align: center; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+  h1 b { background: linear-gradient(90deg, #7aa2ff, #d77ee8 45%, #f0a35a); -webkit-background-clip: text; color: transparent; }
+  .sub { position: absolute; top: 80px; left: 40px; right: 40px; margin: 0; text-align: center; font-size: 13.5px; color: rgba(246,242,234,.65); line-height: 1.45; }
+  canvas { position: absolute; inset: 0; pointer-events: none; }
+  .orb { position: absolute; z-index: 2; width: 92px; height: 92px; left: 94px; top: 168px; border-radius: 50%; cursor: grab; touch-action: none;
+    background: radial-gradient(circle at 34% 30%, #fff 0 6%, #c9d6ff 14%, #7aa2ff 32%, #a66cf0 58%, #e0864f 82%, #f3b067 100%);
+    box-shadow: 0 0 28px rgba(150,140,255,.55), 0 0 70px rgba(224,134,79,.25), inset -10px -14px 24px rgba(0,0,0,.25);
+    animation: bob 3.2s ease-in-out infinite; transition: box-shadow .2s; }
+  .orb:active { cursor: grabbing; }
+  .orb.held { animation: none; box-shadow: 0 0 40px rgba(170,160,255,.85), 0 0 90px rgba(240,163,90,.45); }
+  .orb.fly { transition: transform .7s cubic-bezier(.5,-0.3,.3,1), opacity .7s; }
+  @keyframes bob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-9px) } }
+  .home { position: absolute; left: 372px; top: 156px; width: 116px; height: 116px; display: grid; place-items: center; border-radius: 28px;
+    border: 2px dashed rgba(240,163,90,.45); transition: transform .2s, border-color .2s, box-shadow .2s; }
+  .home.near { transform: scale(1.08); border-color: #f0a35a; box-shadow: 0 0 40px rgba(240,163,90,.45) inset, 0 0 30px rgba(240,163,90,.35); }
+  .home.gulp { animation: gulp .5s ease; }
+  @keyframes gulp { 0% { transform: scale(1.08) } 40% { transform: scale(1.22) } 100% { transform: scale(1) } }
+  .folder { width: 74px; height: 58px; position: relative; }
+  .folder::before { content: ""; position: absolute; left: 0; top: 0; width: 30px; height: 12px; border-radius: 5px 5px 0 0; background: #e8954f; }
+  .folder::after { content: "A"; position: absolute; left: 0; right: 0; top: 8px; bottom: 0; border-radius: 4px 8px 8px 8px;
+    background: linear-gradient(#f4b46c, #e0864f); color: rgba(255,255,255,.85); font-weight: 800; font-size: 26px; display: grid; place-items: center; }
+  .lbl { position: absolute; top: 286px; width: 180px; text-align: center; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; }
+  .l1 { left: 50px; color: rgba(160,175,255,.85); } .l2 { left: 340px; color: rgba(240,163,90,.9); }
+  .bar { position: absolute; left: 0; right: 0; bottom: 26px; display: flex; gap: 10px; justify-content: center; align-items: center; }
+  button { font: inherit; font-size: 13px; border-radius: 9px; padding: 8px 16px; cursor: pointer; border: 1px solid rgba(246,242,234,.18); background: rgba(255,255,255,.06); color: inherit; }
+  button.go { border: 0; font-weight: 600; color: #1b1310; background: linear-gradient(90deg, #f3b067, #e0864f); box-shadow: 0 6px 18px rgba(224,134,79,.35); }
+  button:focus-visible { outline: 2px solid #8aa0ff; outline-offset: 2px; }
+  label { font-size: 12px; color: rgba(246,242,234,.55); display: flex; gap: 6px; align-items: center; margin-left: 6px; }
+  .done .sub, .done .bar { opacity: 0; transition: opacity .3s; }
+  .msg { position: absolute; left: 0; right: 0; top: 320px; text-align: center; font-size: 15px; font-weight: 600; opacity: 0; transition: opacity .4s; }
+  .done .msg { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .orb { animation: none; } }
+</style>
+</head>
+<body>
+  <div class="drag"></div>
+  <h1>Give <b>Forge AI</b> a home</h1>
+  <p class="sub">It's running from outside your Applications folder, so it can't update itself and you'd end up with two copies.<br />Drag the orb into Applications. Any older copy there is replaced, and your chats and models are kept.</p>
+  <canvas id="fx"></canvas>
+  <div class="orb" id="orb" role="img" aria-label="Forge AI"></div>
+  <div class="home" id="home" aria-hidden="true"><div class="folder"></div></div>
+  <div class="lbl l1">Forge AI</div><div class="lbl l2">Applications</div>
+  <div class="msg" id="msg">Moving in… ✨</div>
+  <div class="bar">
+    <button class="go" id="go">Move to Applications</button>
+    <button id="later">Not now</button>
+    <label><input type="checkbox" id="never" /> Don't ask again</label>
+  </div>
+<script>
+  const orb = document.getElementById("orb"), home = document.getElementById("home");
+  const cv = document.getElementById("fx"), ctx = cv.getContext("2d");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const dpr = devicePixelRatio || 1;
+  const size = () => { cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; cv.style.width = innerWidth + "px"; cv.style.height = innerHeight + "px"; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  size(); addEventListener("resize", size);
+
+  // Sparks: a slow drift of embers always, a trail while the orb is held, a burst when it lands.
+  const sparks = [];
+  const colors = ["#8aa0ff", "#c9b6ff", "#d77ee8", "#f0a35a", "#ffd08a"];
+  const spark = (x, y, n, speed) => { for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = Math.random() * speed;
+    sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - speed * .2, life: 1, r: 1 + Math.random() * 2.4, c: colors[(Math.random() * colors.length) | 0] }); } };
+  (function tick() {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    if (!still && Math.random() < .25) sparks.push({ x: Math.random() * innerWidth, y: innerHeight + 4, vx: (Math.random() - .5) * .3, vy: -.4 - Math.random() * .6, life: 1, r: .8 + Math.random() * 1.4, c: colors[(Math.random() * colors.length) | 0], slow: true });
+    for (let i = sparks.length - 1; i >= 0; i--) { const s = sparks[i];
+      s.x += s.vx; s.y += s.vy; if (!s.slow) s.vy += .06; s.life -= s.slow ? .004 : .018;
+      if (s.life <= 0) { sparks.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.max(0, s.life) * (s.slow ? .5 : 1); ctx.fillStyle = s.c; ctx.shadowColor = s.c; ctx.shadowBlur = 8;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = 1; requestAnimationFrame(tick);
+  })();
+
+  const centre = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+  let held = null, done = false;
+  const near = () => { const a = centre(orb), b = centre(home); return Math.hypot(a.x - b.x, a.y - b.y) < 80; };
+
+  orb.addEventListener("pointerdown", (e) => { if (done) return; orb.setPointerCapture(e.pointerId); held = { x: e.clientX, y: e.clientY }; orb.classList.add("held"); });
+  orb.addEventListener("pointermove", (e) => {
+    if (!held) return;
+    orb.style.transform = `translate(${e.clientX - held.x}px, ${e.clientY - held.y}px) scale(1.06)`;
+    home.classList.toggle("near", near());
+    if (!still && Math.random() < .6) { const c = centre(orb); spark(c.x, c.y, 1, 1.2); }
+  });
+  orb.addEventListener("pointerup", () => {
+    if (!held) return; held = null;
+    // Checked before the orb lets go: letting go restarts its bobbing, which moves it.
+    const there = near();
+    orb.style.animation = "none"; orb.classList.remove("held");
+    if (there) return land();
+    // Not there yet: it springs back.
+    orb.classList.add("fly"); orb.style.transform = ""; home.classList.remove("near");
+    setTimeout(() => { orb.classList.remove("fly"); orb.style.animation = ""; }, 700);
+  });
+
+  function land() {
+    if (done) return; done = true;
+    const a = centre(orb), b = centre(home);
+    const cur = new DOMMatrix(getComputedStyle(orb).transform);
+    orb.classList.add("fly"); orb.style.animation = "none";
+    orb.style.transform = `translate(${cur.m41 + b.x - a.x}px, ${cur.m42 + b.y - a.y}px) scale(.15)`; orb.style.opacity = ".2";
+    setTimeout(() => { home.classList.remove("near"); home.classList.add("gulp"); spark(b.x, b.y, 90, 5.5); document.body.classList.add("done"); }, 620);
+    setTimeout(() => window.welcome.move(), 1500);
+  }
+
+  document.getElementById("go").onclick = land;
+  document.getElementById("later").onclick = () => window.welcome.later(document.getElementById("never").checked);
+  addEventListener("keydown", (e) => { if (e.key === "Enter") land(); if (e.key === "Escape") window.welcome.later(document.getElementById("never").checked); });
+  document.getElementById("go").focus();
+</script>
+</body>
+</html>

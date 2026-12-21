@@ -100,3 +100,35 @@ test("discard and unstage put a file back", async () => {
     assert.equal(fs.readFileSync(path.join(r.dir, "a.txt"), "utf8"), "one\n");
   } finally { r.done(); }
 });
+
+test("the editor saves what it opened, and refuses to overwrite a change made on disk since", async () => {
+  const r = repo();
+  try {
+    const f = await git.openForEdit(r.dir, "a.txt");
+    assert.equal(f.text, "one\n");
+    assert.equal(f.readOnly, false);
+    const saved = await git.saveFromEdit(r.dir, "a.txt", "one\nedited\n", f.mtime);
+    assert.equal(fs.readFileSync(path.join(r.dir, "a.txt"), "utf8"), "one\nedited\n");
+    // Someone else writes the file; the editor's old copy is refused.
+    await new Promise((res) => setTimeout(res, 20));
+    fs.writeFileSync(path.join(r.dir, "a.txt"), "theirs\n");
+    await assert.rejects(git.saveFromEdit(r.dir, "a.txt", "mine\n", saved.mtime), /changed on disk/);
+    assert.equal(fs.readFileSync(path.join(r.dir, "a.txt"), "utf8"), "theirs\n");
+    // Keeping mine on purpose.
+    await git.saveFromEdit(r.dir, "a.txt", "mine\n", 0);
+    assert.equal(fs.readFileSync(path.join(r.dir, "a.txt"), "utf8"), "mine\n");
+    await assert.rejects(git.saveFromEdit(r.dir, "../outside.txt", "x", 0));
+    await assert.rejects(git.saveFromEdit(r.dir, ".git/config", "x", 0), /\.git/);
+  } finally { r.done(); }
+});
+
+test("a file too large to edit whole opens read only, and the tree lists new files too", async () => {
+  const r = repo();
+  try {
+    fs.writeFileSync(path.join(r.dir, "big.txt"), "x".repeat(git.EDIT_MAX + 10));
+    const f = await git.openForEdit(r.dir, "big.txt");
+    assert.equal(f.readOnly, true);
+    assert.equal(f.truncated, true);
+    assert.ok((await git.files(r.dir)).includes("big.txt"));
+  } finally { r.done(); }
+});

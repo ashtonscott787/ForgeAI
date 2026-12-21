@@ -1,7 +1,7 @@
 {
   "name": "forge-ai",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.9.0",
   "packageManager": "pnpm@10.28.0",
   "type": "module",
   "scripts": {
@@ -86,6 +86,28 @@
       "icon": "src-tauri/icons/icon.icns",
       "identity": null,
       "artifactName": "Forge-AI-macOS-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "Forge AI",
+      "background": "build/dmg-background.tiff",
+      "iconSize": 100,
+      "window": {
+        "width": 600,
+        "height": 400
+      },
+      "contents": [
+        {
+          "x": 160,
+          "y": 205,
+          "type": "file"
+        },
+        {
+          "x": 440,
+          "y": 205,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
     },
     "win": {
       "target": [

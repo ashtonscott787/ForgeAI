@@ -18,7 +18,9 @@ const BOOT_MIN_MS = 2200;
 const BOOT_FADE_MS = 420;
 import { cloudRows } from "./lib/cloud";
 import { publisherFor } from "./lib/publisher";
-import { loadConversations, newConversation, newTempConversation, saveConversations, titleFrom, type Conversation } from "./lib/history";
+import { KEY as CONVERSATIONS_KEY, loadConversations, markDeleted, mergeConversations, newConversation, newTempConversation, saveConversations, titleFrom, type Conversation } from "./lib/history";
+import { ClaudeSwitcher } from "./components/ClaudeAccounts";
+import { useRole } from "./components/PeopleSetup";
 import { SpaceSwitcher } from "./components/SpaceSwitcher";
 import { PERSONAL, loadCurrent, loadSpaces, saveCurrent, saveSpaces, spaceOf, type Space } from "./lib/spaces";
 import type { ChatMessage } from "./lib/chat";
@@ -49,6 +51,9 @@ import { Orb } from "./components/Orb";
 import { UpdateCard } from "./components/UpdateCard";
 import { markFor } from "./components/Marks";
 import "./styles.css";
+
+/** Set by the main process: windows after the first start on a chat of their own. */
+const FRESH_WINDOW = typeof location !== "undefined" && new URLSearchParams(location.search).get("fresh") === "1";
 
 type View = "chat" | "code" | "mail" | "people" | "agents" | "systems" | "models" | "memory" | "integrations" | "setup" | "settings";
 
@@ -91,6 +96,19 @@ function selectorRows(installed: InstalledEntry[]): LocalModel[] {
 
 export default function App() {
   const [view, setView] = useState<View>("chat");
+  // What this machine was set up to do. Hidden views are also refused by the main process.
+  const role = useRole();
+  const canSee = (v: View) => !role?.views || role.views.includes(v);
+  useEffect(() => { if (role?.views && !role.views.includes(view)) setView("chat"); }, [role, view]);
+  // File › Use a Setup File…, and Set Up Someone…: both land on Settings › People.
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = api.onNavPeople(() => {
+      setView("settings");
+      window.setTimeout(() => document.getElementById("people")?.scrollIntoView({ behavior: "smooth" }), 60);
+    });
+    return () => void off.then((f) => f()).catch(() => undefined);
+  }, []);
   const [health, setHealth] = useState<Health | null>(null);
   const [self, setSelf] = useState<MachineCapability | null>(null);
   const [cat, setCat] = useState<Catalogue | null>(null);
@@ -153,8 +171,20 @@ export default function App() {
   // conversations
   const [convos, setConvos] = useState<Conversation[]>(() => {
     const l = loadConversations();
+    if (FRESH_WINDOW) return [newConversation(loadCurrent(loadSpaces())), ...l];
     return l.length ? l : [newConversation()];
   });
+  // Another window changed the chats: take its changes, keep this window's own.
+  useEffect(() => {
+    const on = (e: StorageEvent) => {
+      if (e.key === CONVERSATIONS_KEY) setConvos((l) => mergeConversations(l, loadConversations()));
+      if (e.key === "forge.usage.v1" && e.newValue) {
+        try { setUsage(JSON.parse(e.newValue) as Usage); } catch { /* ignore */ }
+      }
+    };
+    window.addEventListener("storage", on);
+    return () => window.removeEventListener("storage", on);
+  }, []);
   const [activeId, setActiveId] = useState<string>(() => convos[0]?.id ?? "");
   /** Chats of the workspace in view. Everything in the sidebar comes from here. */
   const here = useMemo(() => convos.filter((c) => spaceOf(c) === space), [convos, space]);
@@ -267,6 +297,7 @@ export default function App() {
   };
 
   const deleteChat = (id: string) => {
+    markDeleted(id);
     setConvos((l) => {
       const rest = l.filter((c) => c.id !== id);
       const next = rest.length ? rest : [newConversation(space)];
@@ -288,7 +319,10 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem("forge.usage.v1") || "") as Usage; } catch { return EMPTY; }
   });
   useEffect(() => {
-    try { localStorage.setItem("forge.usage.v1", JSON.stringify(usage)); } catch { /* private window */ }
+    try {
+      const next = JSON.stringify(usage);
+      if (localStorage.getItem("forge.usage.v1") !== next) localStorage.setItem("forge.usage.v1", next);
+    } catch { /* private window */ }
   }, [usage]);
   // How wide the browser pane is, kept between sessions because a size you
   // chose once should not be chosen again every time.
@@ -440,6 +474,19 @@ export default function App() {
     void downloadUpdate();
   }, [update, settings.update_download, uPhase, uFile, downloadUpdate]);
 
+  // Settings saved in another window, or by the app itself, replace this window's copy.
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = api.onSettingsChanged((s) => setSettings(s));
+    return () => void off.then((f) => f()).catch(() => undefined);
+  }, []);
+  // Whether this copy is in Applications: if not, the update card offers to move it there.
+  const [notInApps, setNotInApps] = useState(false);
+  useEffect(() => {
+    if (!inTauri) return;
+    void api.installState().then((s) => setNotInApps(s.mac && s.packaged && !s.inApplications)).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     const off = api.onUpdateProgress(setUProgress);
     return () => void off.then((f) => f()).catch(() => undefined);
@@ -453,6 +500,26 @@ export default function App() {
     void api.setSettings(next).catch(() => undefined);
   }, [value, settings]);
 
+
+  // The chat beside the code: its own, so the Chat view and the Code view can each have a different one open.
+  const [codeChatId, setCodeChatId] = useState<string | null>(null);
+  const codeChat = useMemo(() => {
+    const found = codeChatId ? convos.find((c) => c.id === codeChatId) : undefined;
+    return found ?? here.find((c) => !c.temporary) ?? null;
+  }, [codeChatId, convos, here]);
+  /** Every chat in this workspace, marked cloud or local by the model that last answered in it. */
+  const codeChats = useMemo(() => {
+    const cloudNames = new Set(models.filter((m) => m.value.startsWith("cloud:")).flatMap((m) => [m.name, m.value.split(":").slice(2).join(":")]));
+    return here
+      .filter((c) => !c.temporary && (c.messages.length > 0 || c.id === codeChat?.id))
+      .sort((a, b) => b.updated - a.updated)
+      .map((c) => {
+        const last = [...c.messages].reverse().find((m) => m.role === "assistant" && m.model);
+        const model = last?.model ?? "";
+        const kind: "cloud" | "local" | "new" = !last ? "new" : /offline, in place of/.test(model) ? "local" : cloudNames.has(model) ? "cloud" : "local";
+        return { id: c.id, title: c.title, kind, model: model.replace(/ · offline, in place of .*/, ""), updated: c.updated, unseen: c.unseen };
+      });
+  }, [here, models, codeChat?.id]);
 
   /**
    * One chat, for the main pane or one beside it. Up to three are side by side,
@@ -503,6 +570,7 @@ export default function App() {
               onReplyFinished={(cid) => {
                 // Only a chat you are not looking at can be unseen.
                 if ((cid === activeId || split.includes(cid)) && view === "chat") return;
+                if (cid === codeChat?.id && view === "code") return;
                 setConvos((l) => l.map((c) => (c.id === cid ? { ...c, unseen: Date.now() } : c)));
               }}
               environment={envBrief}
@@ -528,6 +596,16 @@ export default function App() {
         </div>
         <div className="tb-spacer" />
         <div className="chips">
+          {role && role.role !== "full" && (
+            <div className="chip on" title={`Set up${role.name ? ` for ${role.name}` : ""} as ${role.label}. Change it in Settings › People (needs the PIN).`}>
+              <span className="dot" />
+              {role.label}{role.name ? ` · ${role.name}` : ""}
+            </div>
+          )}
+          <ClaudeSwitcher onManage={() => { setView("settings"); window.setTimeout(() => document.getElementById("claude-accounts")?.scrollIntoView({ behavior: "smooth" }), 60); }} />
+          <button className="chip newwin" title="New window (⌘⇧N): another Forge AI window to put on another desktop" aria-label="New window" onClick={() => void api.newWindow().catch(() => undefined)}>
+            ⧉ New window
+          </button>
           <div className={`chip${engine.running ? " on" : ""}`}>
             <span className="dot" />
             {engine.running ? "Local · running" : "Local · idle"}
@@ -568,7 +646,7 @@ export default function App() {
                 ["setup", "Hardware"],
                 ["settings", "Settings"],
               ] as const
-            ).map(([v, label]) => (
+            ).filter(([v]) => canSee(v)).map(([v, label]) => (
               <button
                 key={v}
                 className={`sitem nav${view === v ? " active" : ""}`}
@@ -661,6 +739,7 @@ export default function App() {
                 }}
                 onReveal={uFile ? () => void api.revealUpdate(uFile).catch(() => undefined) : undefined}
                 onLater={() => setUDismissed(true)}
+                onMove={notInApps ? () => void api.moveToApplications().catch(() => undefined) : undefined}
                 onSkip={() => {
                   const next = { ...settings, skipped_version: update.version ?? null };
                   setSettings(next);
@@ -780,7 +859,24 @@ export default function App() {
           </section>
 
           <section className={`view${view === "code" ? " active" : ""}`}>
-            <Code models={models} installedFiles={installed.map((m) => m.file_name)} value={value} />
+            <Code
+              models={models}
+              installedFiles={installed.map((m) => m.file_name)}
+              value={value}
+              chats={codeChats}
+              chatId={codeChat?.id ?? null}
+              onPickChat={(id) => {
+                setCodeChatId(id);
+                setConvos((l) => l.map((x) => (x.id === id && x.unseen ? { ...x, unseen: 0 } : x)));
+              }}
+              onNewChat={() => {
+                const c = newConversation(space);
+                setConvos((l) => [c, ...l]);
+                setCodeChatId(c.id);
+              }}
+              // Only while Code is on screen: a second chat box kept alive behind the Chat view would do everything twice.
+              renderChat={() => (codeChat && view === "code" ? chatFor(codeChat, false) : null)}
+            />
           </section>
 
           <section className={`view${view === "mail" ? " active" : ""}`}>

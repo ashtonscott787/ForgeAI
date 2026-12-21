@@ -33,6 +33,16 @@ const GIT = String.raw`(() => {
     code_files: () => Object.keys(files),
     code_read: ({ file }) => files[file] ?? null,
     code_write: ({ file, text }) => { window.__written[file] = text; return { path: file }; },
+    code_open_file: ({ file }) => ({ path: file, text: files[file] ?? "", mtime: 1, readOnly: false }),
+    code_save_file: ({ file, text, mtime }) => {
+      if (window.__diskChanged && mtime !== 0) throw new Error(file + " changed on disk since you opened it.");
+      window.__written[file] = text; return { path: file, mtime: 2 };
+    },
+    code_projects: () => [
+      { path: repo, name: "shop", parent: "code", mtime: 2, added: true },
+      { path: "/Users/me/code/other", name: "other", parent: "code", mtime: 1, added: false },
+    ],
+    code_add: ({ repo: r }) => ({ repo: r, repos: [r, repo] }),
     code_github: () => ({ available: true, repo: "me/shop", url: "https://github.com/me/shop", visibility: "PRIVATE",
       pulls: [{ number: 7, title: "Add tax", author: { login: "sam" }, headRefName: "tax", isDraft: false, updatedAt: new Date().toISOString(), url: "https://github.com/me/shop/pull/7", reviewDecision: "" }],
       runs: [{ databaseId: 1, displayTitle: "Add tax", workflowName: "CI", headBranch: "tax", status: "completed", conclusion: "success", createdAt: new Date().toISOString(), url: "https://github.com/me/shop/actions/runs/1" }] }),
@@ -71,6 +81,7 @@ async function scenario(name, server, fn, cfg = {}) {
   const server = await serve();
 
   await scenario("the working tree is listed, a file opens as a diff, and staging and committing work", server, async (page) => {
+    await page.getByRole("button", { name: /^Source control/ }).click();
     await page.getByText("⎇ main").waitFor();
     assert.ok(await page.getByText("↑1 ↓0").isVisible(), "ahead and behind are shown");
     await page.locator(".code-file", { hasText: "price.ts" }).click();
@@ -84,12 +95,14 @@ async function scenario(name, server, fn, cfg = {}) {
   });
 
   await scenario("history shows commits, and one opens with its message", server, async (page) => {
+    await page.getByRole("button", { name: /^Source control/ }).click();
     await page.getByRole("tab", { name: "History" }).click();
     await page.getByText("First").first().click();
     await page.locator(".code-cmsg", { hasText: "The start." }).waitFor();
   });
 
   await scenario("GitHub shows pull requests and checks", server, async (page) => {
+    await page.getByRole("button", { name: /^Source control/ }).click();
     await page.getByRole("tab", { name: "GitHub" }).click();
     await page.getByText("#7 Add tax").waitFor();
     assert.ok(await page.locator(".code-run.success").count(), "a passing check is green");
@@ -129,6 +142,30 @@ async function scenario(name, server, fn, cfg = {}) {
     const written = await page.evaluate(() => window.__written);
     assert.equal(written["src/price.ts"], "export const price = 10;\nexport const tax = 0.125;\n");
   }, { local: true, engineBase });
+
+  await scenario("the explorer opens a file to edit; ⌘S saves it, and a change on disk is never overwritten silently", server, async (page) => {
+    await page.getByRole("button", { name: "Explorer" }).click();
+    await page.locator(".wb-row.dir", { hasText: "src" }).click();
+    await page.locator(".wb-row", { hasText: "price.ts" }).click();
+    const ed = page.getByLabel("File contents");
+    await ed.waitFor();
+    await ed.fill("export const price = 11;\n");
+    await ed.press("Meta+s");
+    await page.waitForFunction(() => window.__written["src/price.ts"] === "export const price = 11;\n");
+    await page.evaluate(() => { window.__diskChanged = true; });
+    await ed.fill("export const price = 12;\n");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByText("This file changed on disk since you opened it.").waitFor();
+    assert.equal(await page.evaluate(() => window.__written["src/price.ts"]), "export const price = 11;\n", "nothing overwritten");
+    await page.getByRole("button", { name: "Keep mine" }).click();
+    await page.waitForFunction(() => window.__written["src/price.ts"] === "export const price = 12;\n");
+  });
+
+  await scenario("projects on this computer are listed and open with one click", server, async (page) => {
+    await page.getByRole("button", { name: "Projects" }).click();
+    await page.locator(".wb-proj", { hasText: "other" }).click();
+    await page.getByRole("button", { name: "Explorer", pressed: true }).waitFor();
+  });
 
   llama.close();
   server.close();

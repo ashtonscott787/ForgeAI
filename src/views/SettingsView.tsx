@@ -1,4 +1,6 @@
 import { CloudPanel } from "../components/CloudPanel";
+import { ClaudeAccountsPanel } from "../components/ClaudeAccounts";
+import { PeopleSetup } from "../components/PeopleSetup";
 import { TierPanel } from "../components/TierPanel";
 import { SkillsPanel, ConnectorsPanel } from "../components/Extensions";
 import { McpPanel } from "../components/McpPanel";
@@ -139,6 +141,8 @@ export function SettingsView({
 
           <Group active={category} title="AI models" note="Where models come from, and which ones you can use.">
             <CloudPanel providers={providers} onProviders={onProviders} models={models} onUseModel={onUseModel} />
+            <div id="claude-accounts"><ClaudeAccountsPanel /></div>
+            <div id="people"><PeopleSetup onSignInClaude={() => document.getElementById("claude-accounts")?.scrollIntoView({ behavior: "smooth" })} /></div>
           </Group>
 
           <Group active={category} title="Internet and search" note="Where Forge AI looks things up, and what it needs to do so.">
