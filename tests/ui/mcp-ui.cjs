@@ -83,7 +83,7 @@ async function scenario(name, server, cfg, fn) {
     });
 
   await scenario("it names the file it would write to, and what is already in it", server, {}, async (page) => {
-    const panel = page.locator(".panel").filter({ hasText: "Let Claude or ChatGPT use this machine" });
+    const panel = page.locator(".panel").filter({ hasText: "Let Claude, ChatGPT or your editor use this machine" });
     await panel.waitFor();
     const facts = await panel.locator(".connect-facts").innerText();
     assert.match(facts, /claude_desktop_config\.json/, "the exact file");
@@ -92,14 +92,14 @@ async function scenario(name, server, cfg, fn) {
   });
 
   await scenario("choosing ChatGPT points at ChatGPT's own file", server, {}, async (page) => {
-    const panel = page.locator(".panel").filter({ hasText: "Let Claude or ChatGPT use this machine" });
+    const panel = page.locator(".panel").filter({ hasText: "Let Claude, ChatGPT or your editor use this machine" });
     await panel.getByRole("tab", { name: "ChatGPT" }).click();
     await page.waitForTimeout(200);
     assert.match(await panel.locator(".connect-facts").innerText(), /ChatGPT\/mcp_config\.json/);
   });
 
   await scenario("one press connects, and says what to do next", server, {}, async (page) => {
-    const panel = page.locator(".panel").filter({ hasText: "Let Claude or ChatGPT use this machine" });
+    const panel = page.locator(".panel").filter({ hasText: "Let Claude, ChatGPT or your editor use this machine" });
     await panel.getByRole("button", { name: "Connect to Claude" }).click();
     const said = panel.locator(".connect-said");
     await said.waitFor();
@@ -108,7 +108,7 @@ async function scenario(name, server, cfg, fn) {
   });
 
   await scenario("when it is already connected there is nothing to press", server, { connected: true }, async (page) => {
-    const panel = page.locator(".panel").filter({ hasText: "Let Claude or ChatGPT use this machine" });
+    const panel = page.locator(".panel").filter({ hasText: "Let Claude, ChatGPT or your editor use this machine" });
     await panel.waitFor();
     assert.equal(await panel.getByRole("button", { name: "Connected" }).isDisabled(), true);
     assert.equal(await panel.getByRole("button", { name: "Disconnect" }).count(), 1);

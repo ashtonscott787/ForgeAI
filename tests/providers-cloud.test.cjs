@@ -200,3 +200,65 @@ test("cancelling one stream leaves a concurrent stream running", async () => {
   assert.equal(r.tokens, 20, "the other request finished in full");
   assert.ok(drop.out.length < 20, "the cancelled one stopped early");
 });
+
+// ── the OpenAI-compatible providers ───────────────────────────
+
+const { SPECS, PROVIDERS } = require("../electron/providers.cjs");
+
+test("every provider has a label, an address and a wire format", () => {
+  assert.ok(PROVIDERS.length >= 10);
+  for (const p of PROVIDERS) {
+    assert.ok(SPECS[p].label && SPECS[p].base && ["anthropic", "openai"].includes(SPECS[p].wire), p);
+    if (!SPECS[p].keyless) assert.match(SPECS[p].base, /^https:\/\//, `${p} must use https`);
+  }
+});
+
+test("Gemini: models and chat sit straight under the base, with no /v1", async () => {
+  const urls = [];
+  const s = await fixture((req, res) => {
+    urls.push(req.url);
+    if (req.url === "/models") return json(res, 200, { data: [{ id: "models/gemini-x", display_name: "Gemini X" }] });
+    sse(res, [JSON.stringify({ choices: [{ delta: { content: "hi" } }] }), "[DONE]"]);
+  });
+  const r = await listModels("google", { apiKey: "AIza-test-12345678", baseUrl: base(s) });
+  assert.deepEqual(r.models, [{ id: "models/gemini-x", label: "Gemini X" }]);
+  const c = collect();
+  await stream("google", { apiKey: "AIza-test-12345678", baseUrl: base(s), model: "models/gemini-x", messages: [{ role: "user", content: "x" }], onToken: c.onToken });
+  s.close();
+  assert.deepEqual(urls, ["/models", "/chat/completions"]);
+  assert.deepEqual(c.out, ["hi"]);
+});
+
+test("Ollama: no key needed, and no authorization header is sent", async () => {
+  const seen = [];
+  const s = await fixture((req, res) => {
+    seen.push(req.headers.authorization);
+    if (req.url === "/v1/models") return json(res, 200, { data: [{ id: "qwen2.5-coder:7b" }] });
+    sse(res, [JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }), "[DONE]"]);
+  });
+  const r = await listModels("ollama", { apiKey: "", baseUrl: base(s) });
+  assert.deepEqual(r.models.map((m) => m.id), ["qwen2.5-coder:7b"]);
+  const c = collect();
+  const out = await stream("ollama", { apiKey: "", baseUrl: base(s), model: "qwen2.5-coder:7b", messages: [{ role: "user", content: "x" }], onToken: c.onToken });
+  s.close();
+  assert.equal(out.stopReason, "stop");
+  assert.deepEqual(seen, [undefined, undefined]);
+});
+
+test("a cloud provider still refuses to run without a key", async () => {
+  await assert.rejects(listModels("groq", { apiKey: "" }), (e) => e.kind === "auth");
+  await assert.rejects(stream("mistral", { apiKey: "", model: "m", messages: [] }), (e) => e.kind === "auth");
+});
+
+test("Mistral is not sent stream_options, which it refuses; Groq is", async () => {
+  const bodies = [];
+  const s = await fixture((req, res) => {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { bodies.push(JSON.parse(b)); sse(res, ["[DONE]"]); });
+  });
+  for (const p of ["mistral", "groq"]) {
+    await stream(p, { apiKey: "key-test-12345678", baseUrl: base(s), model: "m", messages: [{ role: "user", content: "x" }], onToken: () => {} });
+  }
+  s.close();
+  assert.equal(bodies[0].stream_options, undefined);
+  assert.deepEqual(bodies[1].stream_options, { include_usage: true });
+});

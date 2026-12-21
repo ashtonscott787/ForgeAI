@@ -440,14 +440,28 @@ export interface SearchProvider {
   needs: "key" | "instance" | null;
   ready: boolean;
 }
-export type ProviderId = "anthropic" | "openai";
+export type ProviderId =
+  | "anthropic"
+  | "openai"
+  | "google"
+  | "mistral"
+  | "groq"
+  | "openrouter"
+  | "xai"
+  | "deepseek"
+  | "ollama"
+  | "lmstudio";
 export interface ProviderModel {
   id: string;
   label: string;
 }
 export interface ProviderStatus {
   provider: ProviderId;
-  /** A key is saved in the OS keychain. Says nothing about whether it works. */
+  /** The provider's name as the shell gives it. */
+  label?: string;
+  /** Runs on this computer and takes no key (Ollama, LM Studio). */
+  keyless?: boolean;
+  /** A key is saved in the OS keychain (always true for a keyless provider). Says nothing about whether it works. */
   saved: boolean;
   /** The last authenticated test passed at this time (ms). Null if never, or since a failure. */
   verified_at: number | null;

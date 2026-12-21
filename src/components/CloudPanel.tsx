@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { PROVIDER_LABEL, PROVIDER_ORDER, connectionLabel, usableModels } from "../lib/cloud";
+import { PROVIDER_LABEL, PROVIDER_ORDER, connectionLabel, providerMark, usableModels } from "../lib/cloud";
 import { api, type ProviderId, type ProviderStatus } from "../lib/ipc";
 import type { LocalModel } from "../lib/models";
-import { Mark } from "./Marks";
+import { Mark, type MarkKind } from "./Marks";
 
 /**
  * Cloud accounts. A saved key, a verified connection and a failed test are shown
@@ -25,8 +25,9 @@ export function CloudPanel({
       <div className="panel-h"><span className="t">Cloud models</span></div>
       <div className="panel-b">
         <p className="hint">
-          Connect your own Anthropic or OpenAI account. Requests go from this computer straight to the provider over HTTPS.
-          Your key is stored in the computer's keychain. Chats sent to a cloud model leave this computer; local models do not.
+          Connect your own account with Claude, OpenAI, Gemini, Mistral, Groq, OpenRouter, Grok or DeepSeek. Requests go from
+          this computer straight to the provider over HTTPS. Your key is stored in the computer's keychain. Chats sent to a
+          cloud model leave this computer. Ollama and LM Studio run on this computer, take no key, and keep chats here.
         </p>
         {PROVIDER_ORDER.map((p) => {
           const s = providers.find((x) => x.provider === p);
@@ -88,7 +89,7 @@ function ProviderCard({ status, onProviders }: { status: ProviderStatus; onProvi
   return (
     <div className="cloudcard" aria-label={`${PROVIDER_LABEL[p]} connection`}>
       <div className="cloudhead">
-        <Mark kind={p} size={28} />
+        <Mark kind={providerMark(p) as MarkKind} size={28} />
         <div>
           <strong>{PROVIDER_LABEL[p]}</strong>
           <div className={`conn conn-${label.tone}`} role="status">{label.text}</div>
@@ -100,6 +101,11 @@ function ProviderCard({ status, onProviders }: { status: ProviderStatus; onProvi
         <div className="hint">Last test: {status.last_error}</div>
       )}
       {note && <div className="hint">{note}</div>}
+      {status.keyless && !status.verified_at && (
+        <div className="hint">
+          Runs on this computer. Start {PROVIDER_LABEL[p]} with a model loaded, then Test connection.
+        </div>
+      )}
 
       {!status.saved ? (
         <form
@@ -134,17 +140,19 @@ function ProviderCard({ status, onProviders }: { status: ProviderStatus; onProvi
               Disconnect
             </button>
           )}
-          <button
-            className="ghostbtn danger"
-            disabled={busy !== null}
-            onClick={() => {
-              if (window.confirm(`Remove the saved ${PROVIDER_LABEL[p]} key from this computer?`)) {
-                void run("remove", () => api.providerRemove(p), "Key removed.");
-              }
-            }}
-          >
-            Remove key
-          </button>
+          {!status.keyless && (
+            <button
+              className="ghostbtn danger"
+              disabled={busy !== null}
+              onClick={() => {
+                if (window.confirm(`Remove the saved ${PROVIDER_LABEL[p]} key from this computer?`)) {
+                  void run("remove", () => api.providerRemove(p), "Key removed.");
+                }
+              }}
+            >
+              Remove key
+            </button>
+          )}
         </div>
       )}
 

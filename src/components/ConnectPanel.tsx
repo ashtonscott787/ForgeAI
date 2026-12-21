@@ -16,6 +16,8 @@ import { api } from "../lib/ipc";
 const APPS = [
   { id: "claude", label: "Claude", note: "Claude Desktop. Restart Claude afterwards for it to notice." },
   { id: "chatgpt", label: "ChatGPT", note: "ChatGPT Desktop, with developer mode switched on." },
+  { id: "vscode", label: "VS Code", note: "VS Code picks it up in Copilot Chat's agent mode (Tools). Reload the window if it isn't listed." },
+  { id: "cursor", label: "Cursor", note: "Cursor lists it under Settings › MCP." },
 ] as const;
 
 type Plan = Awaited<ReturnType<typeof api.connectPlan>>;
@@ -65,7 +67,7 @@ export function ConnectPanel() {
 
   return (
     <div className="panel">
-      <div className="panel-h"><span className="t">Let Claude or ChatGPT use this machine</span></div>
+      <div className="panel-h"><span className="t">Let Claude, ChatGPT or your editor use this machine</span></div>
       <div className="panel-b">
         <p className="hint">
           Work handed to Forge AI is answered by the model on this computer. It costs nothing against a

@@ -13,10 +13,28 @@
  * Base URLs must be https, or http to this computer (fixtures and local gateways).
  * Redirects are refused, so a request cannot be bounced to another host.
  */
-const DEFAULTS = {
-  anthropic: "https://api.anthropic.com",
-  openai: "https://api.openai.com",
+/**
+ * Every provider Forge AI can talk to. All but Anthropic speak OpenAI's chat
+ * completions format, so one adapter serves them; what differs is the address,
+ * the path in front of /models and /chat/completions, whether a key is needed,
+ * and whether the provider accepts stream_options (some refuse unknown fields).
+ *
+ * keyless providers run on this computer (Ollama, LM Studio), so nothing leaves it.
+ */
+const SPECS = {
+  anthropic: { label: "Anthropic (Claude)", base: "https://api.anthropic.com", wire: "anthropic" },
+  openai: { label: "OpenAI", base: "https://api.openai.com", wire: "openai", path: "/v1", usage: true },
+  google: { label: "Google Gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai", wire: "openai", path: "", usage: true },
+  mistral: { label: "Mistral", base: "https://api.mistral.ai", wire: "openai", path: "/v1" },
+  groq: { label: "Groq", base: "https://api.groq.com/openai", wire: "openai", path: "/v1", usage: true },
+  openrouter: { label: "OpenRouter", base: "https://openrouter.ai/api", wire: "openai", path: "/v1", usage: true },
+  xai: { label: "xAI (Grok)", base: "https://api.x.ai", wire: "openai", path: "/v1", usage: true },
+  deepseek: { label: "DeepSeek", base: "https://api.deepseek.com", wire: "openai", path: "/v1", usage: true },
+  ollama: { label: "Ollama (this computer)", base: "http://127.0.0.1:11434", wire: "openai", path: "/v1", keyless: true },
+  lmstudio: { label: "LM Studio (this computer)", base: "http://127.0.0.1:1234", wire: "openai", path: "/v1", keyless: true },
 };
+const PROVIDERS = Object.keys(SPECS);
+const DEFAULTS = Object.fromEntries(PROVIDERS.map((p) => [p, SPECS[p].base]));
 
 const LIMITS = {
   testMs: 20_000,          // connection test and model listing
@@ -130,6 +148,11 @@ async function readSSE(body, onData, { userSignal, timer, key }) {
   for (const line of buf.split("\n")) if (line.startsWith("data:")) onData(line.slice(5).trim());
 }
 
+/** Bearer auth, left out entirely for a keyless local server. */
+function authHeaders(apiKey) {
+  return apiKey ? { authorization: `Bearer ${apiKey}` } : {};
+}
+
 function parseJSON(text) {
   try { return JSON.parse(text); } catch { throw new ProviderError("The provider sent a response Forge AI could not read.", "malformed"); }
 }
@@ -140,9 +163,10 @@ const OPENAI_NON_CHAT = /embed|whisper|tts|dall-e|moderation|transcribe|realtime
 
 /** Lists models the key can use, from the provider's own endpoint. Pages are followed, with a cap. */
 async function listModels(provider, { apiKey, baseUrl, signal, timeoutMs } = {}) {
-  if (!DEFAULTS[provider]) throw new ProviderError(`Forge AI has no adapter for "${provider}".`, "unsupported");
-  if (!apiKey) throw new ProviderError("No key is saved for this provider.", "auth");
-  const base = checkBase(baseUrl || DEFAULTS[provider]);
+  const spec = SPECS[provider];
+  if (!spec) throw new ProviderError(`Forge AI has no adapter for "${provider}".`, "unsupported");
+  if (!apiKey && !spec.keyless) throw new ProviderError("No key is saved for this provider.", "auth");
+  const base = checkBase(baseUrl || spec.base);
   const out = [];
   if (provider === "anthropic") {
     let after = null;
@@ -161,15 +185,18 @@ async function listModels(provider, { apiKey, baseUrl, signal, timeoutMs } = {})
       if (!body.has_more || !body.last_id) break;
       after = body.last_id;
     }
-  } else if (provider === "openai") {
-    const { res } = await send(`${base}/v1/models`, {
+  } else if (spec.wire === "openai") {
+    const { res } = await send(`${base}${spec.path}/models`, {
       method: "GET",
-      headers: { authorization: `Bearer ${apiKey}` },
+      headers: authHeaders(apiKey),
     }, { userSignal: signal, ms: timeoutMs ?? LIMITS.testMs, key: apiKey });
     const body = parseJSON(await res.text());
     if (!Array.isArray(body?.data)) throw new ProviderError("The provider's model list had an unexpected shape.", "malformed");
     for (const m of body.data) {
-      if (typeof m?.id === "string" && MODEL_ID.test(m.id) && !OPENAI_NON_CHAT.test(m.id)) out.push({ id: m.id, label: m.id });
+      if (typeof m?.id === "string" && MODEL_ID.test(m.id) && !OPENAI_NON_CHAT.test(m.id)) {
+        const name = typeof m.display_name === "string" ? m.display_name : typeof m.name === "string" ? m.name : m.id;
+        out.push({ id: m.id, label: name.slice(0, 120) });
+      }
     }
   } else {
     throw new ProviderError(`Forge AI has no adapter for "${provider}".`, "unsupported");
@@ -211,15 +238,18 @@ async function anthropicStream({ baseUrl, apiKey, model, system, messages, maxTo
   return { tokens, stopReason, usage };
 }
 
-async function openaiStream({ baseUrl, apiKey, model, system, messages, maxTokens = 1024, signal, onToken, timeoutMs }) {
-  const base = checkBase(baseUrl || DEFAULTS.openai);
+async function openaiStream({ provider = "openai", baseUrl, apiKey, model, system, messages, maxTokens = 1024, signal, onToken, timeoutMs }) {
+  const spec = SPECS[provider];
+  const base = checkBase(baseUrl || spec.base);
   checkModelId(model);
   const all = system ? [{ role: "system", content: system }, ...messages] : messages;
-  const body = JSON.stringify({ model, stream: true, stream_options: { include_usage: true }, max_tokens: maxTokens, messages: all });
+  const payload = { model, stream: true, max_tokens: maxTokens, messages: all };
+  if (spec.usage) payload.stream_options = { include_usage: true };
+  const body = JSON.stringify(payload);
   if (body.length > LIMITS.requestBytes) throw new ProviderError("The conversation is too long to send in one request. Start a new chat or remove attachments.", "limit");
-  const { res, timer } = await send(`${base}/v1/chat/completions`, {
+  const { res, timer } = await send(`${base}${spec.path}/chat/completions`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+    headers: { "content-type": "application/json", ...authHeaders(apiKey) },
     body,
   }, { userSignal: signal, ms: timeoutMs ?? LIMITS.streamMs, key: apiKey });
   let tokens = 0, chars = 0, stopReason = null;
@@ -243,13 +273,11 @@ async function openaiStream({ baseUrl, apiKey, model, system, messages, maxToken
   return { tokens, stopReason, usage };
 }
 
-const ADAPTERS = { anthropic: anthropicStream, openai: openaiStream };
-
 async function stream(provider, args) {
-  const fn = ADAPTERS[provider];
-  if (!fn) throw new ProviderError(`Forge AI has no adapter for "${provider}".`, "unsupported");
-  if (!args.apiKey) throw new ProviderError("No key is saved for this provider.", "auth");
-  return fn(args);
+  const spec = SPECS[provider];
+  if (!spec) throw new ProviderError(`Forge AI has no adapter for "${provider}".`, "unsupported");
+  if (!args.apiKey && !spec.keyless) throw new ProviderError("No key is saved for this provider.", "auth");
+  return spec.wire === "anthropic" ? anthropicStream(args) : openaiStream({ ...args, provider });
 }
 
-module.exports = { stream, listModels, ProviderError, checkBase, checkModelId, redact, DEFAULTS, LIMITS };
+module.exports = { stream, listModels, ProviderError, checkBase, checkModelId, redact, DEFAULTS, SPECS, PROVIDERS, LIMITS };

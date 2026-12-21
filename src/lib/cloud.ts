@@ -9,8 +9,29 @@ import type { ProviderId, ProviderStatus } from "./ipc";
 import type { LocalModel } from "./models";
 
 export const CLOUD_PREFIX = "cloud:";
-export const PROVIDER_LABEL: Record<ProviderId, string> = { anthropic: "Anthropic", openai: "OpenAI" };
-export const PROVIDER_ORDER: ProviderId[] = ["anthropic", "openai"];
+export const PROVIDER_LABEL: Record<ProviderId, string> = {
+  anthropic: "Anthropic (Claude)",
+  openai: "OpenAI",
+  google: "Google Gemini",
+  mistral: "Mistral",
+  groq: "Groq",
+  openrouter: "OpenRouter",
+  xai: "xAI (Grok)",
+  deepseek: "DeepSeek",
+  ollama: "Ollama",
+  lmstudio: "LM Studio",
+};
+/** Same order as the shell's list in electron/providers.cjs. */
+export const PROVIDER_ORDER: ProviderId[] = ["anthropic", "openai", "google", "mistral", "groq", "openrouter", "xai", "deepseek", "ollama", "lmstudio"];
+/** Providers that run on this computer: a chat with them never leaves it. */
+export const LOCAL_PROVIDERS: ProviderId[] = ["ollama", "lmstudio"];
+
+/** The mark drawn beside a provider. Ones without a mark of their own get the generic one. */
+export function providerMark(p: ProviderId): string {
+  if (p === "anthropic" || p === "openai" || p === "google" || p === "mistral" || p === "deepseek") return p;
+  if (p === "openrouter") return "hf";
+  return "generic";
+}
 
 export function cloudValue(provider: ProviderId, model: string): string {
   return `${CLOUD_PREFIX}${provider}:${model}`;
@@ -23,8 +44,8 @@ export function parseCloud(value: string): { provider: ProviderId; model: string
   const i = rest.indexOf(":");
   if (i < 0) return null;
   const provider = rest.slice(0, i);
-  if (provider !== "anthropic" && provider !== "openai") return null;
-  return { provider, model: rest.slice(i + 1) };
+  if (!(PROVIDER_ORDER as string[]).includes(provider)) return null;
+  return { provider: provider as ProviderId, model: rest.slice(i + 1) };
 }
 
 /** Models a connection can actually use: its verified list plus manual IDs, without duplicates. */
@@ -54,8 +75,8 @@ export function cloudRows(statuses: ProviderStatus[]): LocalModel[] {
       rows.push({
         value: cloudValue(p, m.id),
         name: m.label,
-        family: `${PROVIDER_LABEL[p]} · cloud`,
-        mark: p,
+        family: `${PROVIDER_LABEL[p]} · ${LOCAL_PROVIDERS.includes(p) ? "this computer" : "cloud"}`,
+        mark: providerMark(p),
         params: "API",
         iq: 0,
         tps: 0,
@@ -72,6 +93,7 @@ export function cloudRows(statuses: ProviderStatus[]): LocalModel[] {
 /** Connection state in plain words. Saved credentials and verified connections are different things. */
 export function connectionLabel(s: ProviderStatus): { text: string; tone: "ok" | "warn" | "bad" | "idle" } {
   if (!s.saved) return { text: "No key saved", tone: "idle" };
+  if (s.keyless && !s.verified_at && !s.last_error) return { text: "Not checked yet · start it, then Test", tone: "idle" };
   if (s.last_error && !s.verified_at) return { text: "Key saved · last test failed", tone: "bad" };
   if (!s.verified_at) return { text: "Key saved · not verified yet", tone: "warn" };
   return { text: `Connected · ${usableModels(s).length} model${usableModels(s).length === 1 ? "" : "s"}`, tone: "ok" };

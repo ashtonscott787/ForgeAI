@@ -112,3 +112,36 @@ test("the command for Claude Code quotes paths with spaces", () => {
   assert.match(c, /ELECTRON_RUN_AS_NODE=1/);
   assert.ok(c.includes(`"${WHO.execPath}"`), "a path with a space is quoted");
 });
+
+// ── VS Code and Cursor ────────────────────────────────────────
+
+test("VS Code: the entry goes under `servers` with type stdio, and other servers survive", () => {
+  withConfig(JSON.stringify({ servers: { github: { type: "http", url: "https://example.invalid/mcp" } }, inputs: [] }), (file) => {
+    const r = connect.connect("vscode", { ...WHO, file });
+    assert.equal(r.ok, true);
+    const after = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(after.servers[connect.KEY].type, "stdio");
+    assert.equal(after.servers[connect.KEY].command, WHO.execPath);
+    assert.deepEqual(after.servers.github, { type: "http", url: "https://example.invalid/mcp" });
+    assert.deepEqual(after.inputs, []);
+    assert.equal(after.mcpServers, undefined, "VS Code does not read mcpServers, so nothing is written there");
+    const d = connect.disconnect("vscode", { file });
+    assert.equal(d.changed, true);
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).servers[connect.KEY], undefined);
+  });
+});
+
+test("Cursor: the entry goes under mcpServers, as Claude's does", () => {
+  withConfig(null, (file) => {
+    const r = connect.connect("cursor", { ...WHO, file });
+    assert.equal(r.ok, true);
+    const after = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(after.mcpServers[connect.KEY].command, WHO.execPath);
+    assert.equal(after.mcpServers[connect.KEY].type, undefined);
+  });
+});
+
+test("each editor has a configuration path", () => {
+  assert.match(connect.configPath("vscode"), /Code[\\/]User[\\/]mcp\.json$/);
+  assert.match(connect.configPath("cursor"), /\.cursor[\\/]mcp\.json$/);
+});

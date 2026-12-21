@@ -9,7 +9,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const PROVIDERS = ["anthropic", "openai"];
+// One list, kept in providers.cjs beside each provider's address.
+const { PROVIDERS } = require("./providers.cjs");
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 
 let file = "";

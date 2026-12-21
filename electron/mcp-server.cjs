@@ -50,6 +50,29 @@ function userData() {
 }
 
 const modelsDir = () => process.env.FORGE_MODELS_DIR || path.join(userData(), "models");
+const dataDir = () => process.env.FORGE_DATA_DIR || userData();
+
+// ── knowledge packs, read only ──────────────────────────────
+// The packs the app keeps (one JSON file each in knowledge/). This server only
+// reads them: importing, editing and switching packs on stay in the app.
+function packs() {
+  const dir = path.join(dataDir(), "knowledge");
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => /^[a-f0-9]{8,32}\.json$/i.test(f)); } catch { return []; }
+  return files.map((f) => {
+    try {
+      const p = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+      return p && Array.isArray(p.chunks) ? p : null;
+    } catch { return null; }
+  }).filter(Boolean);
+}
+
+function activePackIds() {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(dataDir(), "settings.json"), "utf8"));
+    return Array.isArray(s.knowledge_active) ? s.knowledge_active : [];
+  } catch { return []; }
+}
 
 function engineDir() {
   if (process.env.FORGE_ENGINE_DIR) return process.env.FORGE_ENGINE_DIR;
@@ -215,6 +238,21 @@ const TOOLS = [
     },
   },
   {
+    name: "forge_knowledge",
+    description:
+      "Search the knowledge packs on this computer (documents and code imported into Forge AI) and return the "
+      + "passages that best match, each with the file it came from. Works offline. With no pack named, searches "
+      + "the packs switched on in Forge AI, or every pack if none is. Use forge_knowledge with no query to list the packs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "What to look for, in plain words or identifiers." },
+        pack: { type: "string", description: "Only packs whose name contains this, e.g. \"Lookout\"." },
+        k: { type: "integer", description: "How many passages to return. Default 6, at most 20." },
+      },
+    },
+  },
+  {
     name: "forge_models",
     description: "List the language models downloaded on this computer, with their file names and sizes.",
     inputSchema: { type: "object", properties: {} },
@@ -255,6 +293,25 @@ function defaultModel() {
 
 async function call(name, args = {}) {
   switch (name) {
+    case "forge_knowledge": {
+      const knowledge = require("./knowledge.cjs");
+      const all = packs();
+      if (!all.length) return "No knowledge packs are on this computer. Import one in Forge AI › Knowledge.";
+      const query = String(args.query ?? "").trim();
+      if (!query) return all.map((p) => `${p.name} — ${p.documents?.length ?? 0} files, ${p.chunks.length} passages`).join("\n");
+      const named = args.pack ? String(args.pack).toLowerCase() : "";
+      const active = new Set(activePackIds());
+      let use = named ? all.filter((p) => String(p.name).toLowerCase().includes(named))
+        : all.filter((p) => active.has(p.id));
+      if (!named && !use.length) use = all;
+      if (!use.length) return `No pack's name contains "${args.pack}".`;
+      const k = Math.min(20, Math.max(1, Number(args.k) || 6));
+      const hits = use.flatMap((p) => knowledge.search(p, query, k).map((h) => ({ ...h, pack: p.name })));
+      hits.sort((a, b) => b.score - a.score);
+      const top = hits.slice(0, k);
+      if (!top.length) return "Nothing in those packs matches. Try other words, or the exact name of a file or function.";
+      return top.map((h) => `── ${h.document} (${h.pack})\n${h.text}`).join("\n\n");
+    }
     case "forge_models": {
       const list = models();
       if (!list.length) return "No models are downloaded on this computer yet.";

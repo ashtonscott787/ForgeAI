@@ -54,7 +54,7 @@ test("another program can open a session and be told what is on offer", async ()
   assert.match(init.result.instructions, /this computer/i, "and says what it is for");
 
   const names = list.result.tools.map((t) => t.name);
-  for (const want of ["forge_ask", "forge_models", "forge_machine", "forge_now", "forge_weather"]) {
+  for (const want of ["forge_ask", "forge_knowledge", "forge_models", "forge_machine", "forge_now", "forge_weather"]) {
     assert.ok(names.includes(want), `${want} is offered`);
   }
   for (const t of list.result.tools) {
@@ -128,4 +128,32 @@ test("an unparseable line does not take the server down", async () => {
   const [bad, good] = await got;
   assert.equal(bad.error.code, -32700, "the bad line is reported");
   assert.ok(good.result.tools.length > 0, "and the next one is still answered");
+});
+
+test("forge_knowledge searches the packs on this computer, offline, and names the file", async () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const knowledge = require("../electron/knowledge.cjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-data-"));
+  fs.mkdirSync(path.join(dir, "knowledge"));
+  let a = knowledge.emptyPack("Shop docs");
+  a = knowledge.addDocument(a, { name: "docs/pills.md", text: "Every status pill explains itself on hover through lib/status-help.ts." });
+  let b = knowledge.emptyPack("Garden notes");
+  b = knowledge.addDocument(b, { name: "roses.md", text: "Prune roses in winter." });
+  for (const p of [a, b]) fs.writeFileSync(path.join(dir, "knowledge", `${p.id}.json`), knowledge.exportPack(p));
+  const before = process.env.FORGE_DATA_DIR;
+  process.env.FORGE_DATA_DIR = dir;
+  try {
+    const { call } = require("../electron/mcp-server.cjs");
+    const list = await call("forge_knowledge", {});
+    assert.match(list, /Shop docs — 1 files, 1 passages/);
+    assert.match(list, /Garden notes — 1 files/);
+    const hit = await call("forge_knowledge", { query: "status pill hover" });
+    assert.match(hit, /docs\/pills\.md \(Shop docs\)/);
+    assert.match(hit, /status-help\.ts/);
+    assert.match(await call("forge_knowledge", { query: "status pill", pack: "garden" }), /Nothing in those packs matches/);
+    assert.match(await call("forge_knowledge", { query: "x", pack: "nope" }), /No pack's name contains/);
+  } finally {
+    if (before === undefined) delete process.env.FORGE_DATA_DIR; else process.env.FORGE_DATA_DIR = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -865,7 +865,8 @@ function register(win) {
   const keyName = (p) => "provider:" + providerName(p);
   const providerStatus = () => {
     const snap = providerState.snapshot();
-    return PROVIDERS.map((p) => ({ provider: p, saved: Boolean(secrets.get(keyName(p))), ...snap[p] }));
+    // A keyless provider (a local server) counts as saved: there is no key to save.
+    return PROVIDERS.map((p) => ({ provider: p, label: providers.SPECS[p].label, keyless: Boolean(providers.SPECS[p].keyless), saved: Boolean(providers.SPECS[p].keyless || secrets.get(keyName(p))), ...snap[p] }));
   };
   h("provider_status", () => providerStatus());
   h("provider_key_save", ({ provider, key }) => {
@@ -877,8 +878,8 @@ function register(win) {
   });
   h("provider_test", async ({ provider }) => {
     const p = providerName(provider);
-    const key = secrets.get(keyName(p));
-    if (!key) throw new Error("No key is saved for this provider yet.");
+    const key = secrets.get(keyName(p)) || "";
+    if (!key && !providers.SPECS[p].keyless) throw new Error("No key is saved for this provider yet.");
     try {
       const { models } = await providers.listModels(p, { apiKey: key });
       providerState.markVerified(p, models);
@@ -905,8 +906,8 @@ function register(win) {
     if (!/^[\w-]{1,64}$/.test(String(requestId || ""))) throw new Error("invalid request id");
     if (providerRuns.has(requestId)) throw new Error("that request is already running");
     const row = providerState.get(p);
-    const key = secrets.get(keyName(p));
-    if (!key) throw new Error("No key is saved for this provider.");
+    const key = secrets.get(keyName(p)) || "";
+    if (!key && !providers.SPECS[p].keyless) throw new Error("No key is saved for this provider.");
     // The model must come from this connection's own list, so a renderer cannot name arbitrary models.
     const listed = row.models.some((m) => m.id === model) || row.manual.includes(model);
     if (!listed) throw new Error("That model is not on this connection's list. Test the connection, or add the model name in Settings.");

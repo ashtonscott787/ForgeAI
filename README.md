@@ -63,6 +63,15 @@ same links.
   plus model loading, time to first token, tokens and tokens per second when
   expanded. Nothing on that panel is estimated.
 - **Chat** with streaming replies, saved conversations, light and dark themes.
+- **Cloud and local-server models** beside the downloaded ones, from your own key:
+  Anthropic (Claude), OpenAI, Google Gemini, Mistral, Groq, OpenRouter, xAI (Grok)
+  and DeepSeek, plus Ollama and LM Studio running on this computer, which take no
+  key and keep the chat here. One table in `electron/providers.cjs`; all but
+  Anthropic speak the OpenAI chat format.
+- **Use Forge AI from Claude, ChatGPT, VS Code or Cursor.** Settings › Connect
+  writes Forge AI into that app's MCP list (VS Code's user `mcp.json`, under
+  `servers`), touching nothing else in the file. Its tools hand work to the local
+  model (`forge_ask`) and search your knowledge packs offline (`forge_knowledge`).
 - **Local inference** through a bundled `llama-server` (llama.cpp `b12180`),
   bound to loopback on a free port. Metal on Apple Silicon; CPU on Windows.
 - **Every GGUF model on Hugging Face.** The library has two tabs: a curated set

@@ -1,7 +1,9 @@
 /**
- * Connecting Forge AI to Claude or ChatGPT without anybody typing a path.
+ * Connecting Forge AI to Claude, ChatGPT, VS Code or Cursor without anybody typing a path.
  *
- * Both read a JSON file listing the MCP servers they may use. Finding that
+ * Each reads a JSON file listing the MCP servers they may use. Claude, ChatGPT
+ * and Cursor keep them under `mcpServers`; VS Code keeps them under `servers`,
+ * each with `type: "stdio"`. Finding that
  * file, getting the path to this application right and not destroying whatever
  * else is already in it is the whole of the work, and it is the kind of work
  * that is easy to get wrong by hand. So it is done here.
@@ -38,7 +40,19 @@ function configPath(app) {
     if (process.platform === "win32") return path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "ChatGPT", "mcp_config.json");
     return path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "ChatGPT", "mcp_config.json");
   }
+  if (app === "vscode") {
+    // The user-level mcp.json, which VS Code's agent mode and Copilot Chat read in every workspace.
+    if (process.platform === "darwin") return path.join(home, "Library", "Application Support", "Code", "User", "mcp.json");
+    if (process.platform === "win32") return path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "Code", "User", "mcp.json");
+    return path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "Code", "User", "mcp.json");
+  }
+  if (app === "cursor") return path.join(home, ".cursor", "mcp.json");
   throw new Error(`No configuration is known for ${app}.`);
+}
+
+/** The key the list of servers sits under in that application's file. */
+function rootKey(app) {
+  return app === "vscode" ? "servers" : "mcpServers";
 }
 
 /**
@@ -49,12 +63,13 @@ function configPath(app) {
  * Using this application's own Electron means there is nothing else to
  * install: no Node, no npm, no path to get wrong.
  */
-function entry({ execPath, serverPath }) {
-  return {
+function entry({ execPath, serverPath }, app) {
+  const e = {
     command: execPath,
     args: [serverPath],
     env: { ELECTRON_RUN_AS_NODE: "1" },
   };
+  return app === "vscode" ? { type: "stdio", ...e } : e;
 }
 
 function readConfig(file) {
@@ -97,9 +112,10 @@ function plan(app, { execPath, serverPath, file: override }) {
   const read = readConfig(file);
   if (!read.ok) return { ok: false, file, why: read.why };
 
-  const servers = read.config.mcpServers && typeof read.config.mcpServers === "object" ? read.config.mcpServers : {};
+  const root = rootKey(app);
+  const servers = read.config[root] && typeof read.config[root] === "object" ? read.config[root] : {};
   const already = servers[KEY];
-  const wanted = entry({ execPath, serverPath });
+  const wanted = entry({ execPath, serverPath }, app);
   const same = already && JSON.stringify(already) === JSON.stringify(wanted);
 
   return {
@@ -123,8 +139,9 @@ function connect(app, { execPath, serverPath, file }) {
   if (!read.ok) return { ok: false, file: p.file, why: read.why };
 
   const config = read.config;
-  if (!config.mcpServers || typeof config.mcpServers !== "object") config.mcpServers = {};
-  config.mcpServers[KEY] = p.entry;
+  const root = rootKey(app);
+  if (!config[root] || typeof config[root] !== "object") config[root] = {};
+  config[root][KEY] = p.entry;
 
   try {
     fs.mkdirSync(path.dirname(p.file), { recursive: true });
@@ -158,7 +175,7 @@ function disconnect(app, { file: override } = {}) {
   }
   const read = readConfig(file);
   if (!read.ok) return { ok: false, file, why: read.why };
-  const servers = read.config.mcpServers;
+  const servers = read.config[rootKey(app)];
   if (!servers || !servers[KEY]) return { ok: true, file, changed: false, note: "It was not connected." };
   delete servers[KEY];
   try {
@@ -175,4 +192,4 @@ function command({ execPath, serverPath }) {
   return `claude mcp add ${KEY} --env ELECTRON_RUN_AS_NODE=1 -- ${q(execPath)} ${q(serverPath)}`;
 }
 
-module.exports = { KEY, configPath, entry, plan, connect, disconnect, command, readConfig };
+module.exports = { KEY, configPath, rootKey, entry, plan, connect, disconnect, command, readConfig };
