@@ -10,7 +10,7 @@ no cloud inference, no data leaving the machine. macOS and Windows.
 | **macOS** (Apple Silicon) | [Forge-AI-macOS-arm64.zip](https://github.com/ashtonscott787/ForgeAI/releases/latest/download/Forge-AI-macOS-arm64.zip) |
 | **Windows** (64-bit) | [Forge-AI-Windows-Setup.exe](https://github.com/ashtonscott787/ForgeAI/releases/latest/download/Forge-AI-Windows-Setup.exe) |
 
-The links above always resolve to the newest release, currently **0.5.3**.
+The links above always resolve to the newest release, currently **0.8.0**.
 
 > **Use 0.5.3 or newer on macOS.** The 0.5.2 macOS build shipped an engine
 > missing 104 library links, so no model would start — the error read
