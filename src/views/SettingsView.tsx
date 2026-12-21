@@ -4,6 +4,7 @@ import { SkillsPanel, ConnectorsPanel } from "../components/Extensions";
 import { McpPanel } from "../components/McpPanel";
 import { ConnectPanel } from "../components/ConnectPanel";
 import { SharePanel } from "../components/SharePanel";
+import { ServerModePanel } from "../components/ServerModePanel";
 import { KnowledgePanel } from "../components/KnowledgePanel";
 import { SearchSettings } from "../components/SearchSettings";
 import { MailPanel } from "../components/MailPanel";
@@ -153,6 +154,7 @@ export function SettingsView({
           </Group>
 
           <Group active={category} title="Sharing and privacy" note="Letting other apps, and other computers, use the models here. Off until you switch it on.">
+            <ServerModePanel />
             <SharePanel />
           </Group>
 

@@ -16,12 +16,20 @@ export interface CompleteOptions {
   maxTokens?: number;
   onToken?: (text: string) => void;
   signal?: AbortSignal;
+  /** Told when the cloud model could not be reached and a model on this computer answered instead. */
+  onOffline?: (from: string) => void;
 }
 
 let seq = 0;
 
 export async function complete(value: string, installedFiles: string[], o: CompleteOptions): Promise<string> {
-  const cloud = parseCloud(value);
+  let cloud = parseCloud(value);
+  // Offline, a cloud model (Claude Code included) hands the work to a model here, when there is one.
+  if (cloud && navigator.onLine === false && installedFiles.length) {
+    o.onOffline?.(cloud.provider);
+    cloud = null;
+    value = "auto";
+  }
   if (cloud) {
     const requestId = `code${Date.now().toString(36)}${(seq++).toString(36)}`;
     let out = "";
@@ -42,6 +50,11 @@ export async function complete(value: string, installedFiles: string[], o: Compl
         messages: [{ role: "user", content: o.user }],
       });
       return out;
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      if (out || !installedFiles.length || !/could not reach|could not be reached|did not finish in time/i.test(why)) throw e;
+      o.onOffline?.(cloud.provider);
+      value = "auto";
     } finally {
       o.signal?.removeEventListener("abort", cancel);
       void off.then((f) => f()).catch(() => undefined);

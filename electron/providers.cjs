@@ -32,7 +32,10 @@ const SPECS = {
   deepseek: { label: "DeepSeek", base: "https://api.deepseek.com", wire: "openai", path: "/v1", usage: true },
   ollama: { label: "Ollama (this computer)", base: "http://127.0.0.1:11434", wire: "openai", path: "/v1", keyless: true },
   lmstudio: { label: "LM Studio (this computer)", base: "http://127.0.0.1:1234", wire: "openai", path: "/v1", keyless: true },
+  // The person's own Claude Code, signed in with their Claude subscription. No key here: see claude-code.cjs.
+  claudecode: { label: "Claude Code (your subscription)", base: "claude-code:", wire: "claude-code", keyless: true },
 };
+const claudeCode = require("./claude-code.cjs");
 const PROVIDERS = Object.keys(SPECS);
 const DEFAULTS = Object.fromEntries(PROVIDERS.map((p) => [p, SPECS[p].base]));
 
@@ -166,6 +169,7 @@ async function listModels(provider, { apiKey, baseUrl, signal, timeoutMs } = {})
   const spec = SPECS[provider];
   if (!spec) throw new ProviderError(`Forge AI has no adapter for "${provider}".`, "unsupported");
   if (!apiKey && !spec.keyless) throw new ProviderError("No key is saved for this provider.", "auth");
+  if (spec.wire === "claude-code") return claudeCode.test();
   const base = checkBase(baseUrl || spec.base);
   const out = [];
   if (provider === "anthropic") {
@@ -277,6 +281,7 @@ async function stream(provider, args) {
   const spec = SPECS[provider];
   if (!spec) throw new ProviderError(`Forge AI has no adapter for "${provider}".`, "unsupported");
   if (!args.apiKey && !spec.keyless) throw new ProviderError("No key is saved for this provider.", "auth");
+  if (spec.wire === "claude-code") return claudeCode.stream(args);
   return spec.wire === "anthropic" ? anthropicStream(args) : openaiStream({ ...args, provider });
 }
 

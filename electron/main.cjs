@@ -1,7 +1,7 @@
 // Forge AI desktop shell (Electron). Mirrors the Tauri command surface so the
 // same React frontend runs unchanged. Inference is the bundled llama.cpp
 // `llama-server`, bound to 127.0.0.1 on a free port.
-const { app, BrowserWindow, ipcMain, screen, shell, session, dialog, protocol, net: electronNet } = require("electron");
+const { app, BrowserWindow, ipcMain, screen, shell, session, dialog, protocol, net: electronNet, Tray, Menu, clipboard, nativeImage } = require("electron");
 const preview = require("./preview.cjs");
 
 // Generated pages load from this scheme, with their own policy. Must be declared before the app is ready.
@@ -33,6 +33,7 @@ const environment = require("./environment.cjs");
 const mcpClient = require("./mcp-client.cjs");
 const connectClaude = require("./connect-claude.cjs");
 const gitOps = require("./git.cjs");
+const serverMode = require("./server-mode.cjs");
 // Keyless lookups leave through Electron's network stack, so they follow the system proxy.
 openWeb.useTransport((url, { timeoutMs, maxBytes, userAgent }) => new Promise((resolve, reject) => {
   const req = electronNet.request({ method: "GET", url, redirect: "error" });
@@ -168,6 +169,8 @@ const DEFAULTS = {
   // Letting other applications, and other computers on a private mesh, use the
   // models on this machine. Off until it is switched on, and never without a token.
   share_enabled: false,
+  /** Start as the model server only: an icon in the menu bar, no window, sharing on. */
+  server_mode: false,
   share_port: 11435,
   share_mesh: false,
   share_token: null,
@@ -715,8 +718,98 @@ async function startEngine({ modelFile }) {
   throw new Error(`the AI engine stopped while loading (${r.exited}).\n${r.tail}`);
 }
 
+/** This application's MCP server, for the connector entries other apps run. */
+const whoWeAre = () => ({
+  execPath: process.execPath,
+  serverPath: app.isPackaged
+    ? path.join(process.resourcesPath, "app.asar", "electron", "mcp-server.cjs")
+    : path.join(__dirname, "mcp-server.cjs"),
+});
+
+// ── the model server in the menu bar ─────────────────────────
+let tray = null;
+
+/** Sharing on, with a key, so the address answers. Server mode is pointless without it. */
+async function ensureSharing() {
+  if (settings.share_enabled && settings.share_token && shared) return;
+  settings = { ...settings, share_enabled: true, share_token: settings.share_token || share.newToken() };
+  saveSettings(settings);
+  await restartShare();
+}
+
+function trayState() {
+  const st = shareStatus();
+  const list = (() => { try { return installed(); } catch { return []; } })();
+  const isOn = (which) => { try { const p = connectClaude.plan(which, whoWeAre()); return Boolean(p.ok && p.same); } catch { return false; } };
+  return {
+    serving: st.running,
+    urls: st.urls,
+    error: st.error,
+    model: engine.model_file ? engine.model_file.replace(/\.gguf$/i, "") : null,
+    modelFile: engine.model_file,
+    models: list.map((m) => ({ file: m.file_name, label: m.file_name.replace(/\.gguf$/i, "") })),
+    loginItem: app.getLoginItemSettings({ args: ["--server"] }).openAtLogin,
+    serverMode: Boolean(settings.server_mode),
+    connected: { claude: isOn("claude"), vscode: isOn("vscode"), cursor: isOn("cursor"), chatgpt: isOn("chatgpt") },
+  };
+}
+
+function refreshTray() {
+  if (!tray) return;
+  const template = serverMode.bind(serverMode.menuFor(trayState()), (id) => void trayAction(id));
+  tray.setContextMenu(Menu.buildFromTemplate(template));
+  tray.setToolTip(shared ? `Forge AI · serving at ${shared.urls[0]}` : "Forge AI");
+}
+
+async function trayAction(id) {
+  try {
+    if (id === "copy-address" && shared) clipboard.writeText(shared.urls[0]);
+    else if (id === "copy-token" && settings.share_token) clipboard.writeText(settings.share_token);
+    else if (id.startsWith("model:")) await ensureEngine({ modelFile: id.slice(6) });
+    else if (id === "unload") stopEngine();
+    else if (id.startsWith("connect:")) {
+      const which = id.slice(8);
+      const p = connectClaude.plan(which, whoWeAre());
+      if (p.ok && p.same) connectClaude.disconnect(which);
+      else connectClaude.connect(which, whoWeAre());
+    } else if (id === "copy-claude-code") clipboard.writeText(connectClaude.command(whoWeAre()));
+    else if (id === "open") openWindow();
+    else if (id === "login") {
+      const on = app.getLoginItemSettings({ args: ["--server"] }).openAtLogin;
+      app.setLoginItemSettings({ openAtLogin: !on, args: ["--server"] });
+    } else if (id === "server-mode") {
+      settings = { ...settings, server_mode: !settings.server_mode };
+      saveSettings(settings);
+    } else if (id === "quit") { tray?.destroy(); tray = null; app.quit(); return; }
+  } catch (e) {
+    dialog.showErrorBox("Forge AI", e instanceof Error ? e.message : String(e));
+  }
+  refreshTray();
+}
+
+async function startTray() {
+  if (tray) return refreshTray();
+  const icon = nativeImage.createFromPath(path.join(__dirname, "tray.png"));
+  tray = new Tray(icon);
+  tray.on("click", () => { if (process.platform !== "darwin") openWindow(); });
+  await ensureSharing();
+  refreshTray();
+  // Engine and sharing change underneath the menu; keep what it says true.
+  setInterval(refreshTray, 15_000).unref();
+}
+
+/** The full app, opened from the menu bar (or a second launch). */
+function openWindow() {
+  const existing = BrowserWindow.getAllWindows()[0];
+  if (existing) { if (existing.isMinimized()) existing.restore(); existing.show(); existing.focus(); return existing; }
+  if (process.platform === "darwin") app.dock?.show();
+  win = createWindow();
+  win.on("closed", () => { win = null; if (tray && process.platform === "darwin") app.dock?.hide(); });
+  return win;
+}
+
 // ── IPC ─────────────────────────────────────────────────────
-function register(win) {
+function register() {
   const h = (name, fn) => ipcMain.handle("forge:" + name, async (e, a) => {
     // Every command comes from the app page itself, or it is refused.
     if (!isTrustedSender(e, path.join(__dirname, "..", "dist", "index.html"))) throw new Error("refused: this message did not come from the Forge AI window");
@@ -762,6 +855,22 @@ function register(win) {
   h("code_push", ({ repo }) => gitOps.push(knownRepo(repo)));
   h("code_fetch", ({ repo }) => gitOps.fetchAll(knownRepo(repo)));
   h("code_github", ({ repo }) => gitOps.github(knownRepo(repo)));
+  // Claude Code working in the repository itself, with file tools only. Its edits land in the working tree.
+  const claudeRuns = new Map();
+  h("code_claude_status", () => require("./claude-code.cjs").find({ refresh: true }));
+  h("code_claude_run", async ({ repo, task, model, runId }) => {
+    const r = knownRepo(repo);
+    if (!/^[\w-]{1,64}$/.test(String(runId || ""))) throw new Error("invalid run id");
+    const ac = new AbortController();
+    claudeRuns.set(runId, ac);
+    const send = (ev) => { try { BrowserWindow.getAllWindows()[0]?.webContents.send("code://claude", { runId, ...ev }); } catch { /* window gone */ } };
+    try {
+      return await require("./claude-code.cjs").agent({ repo: r, task: String(task || "").slice(0, 20_000), model: typeof model === "string" ? model : "default", signal: ac.signal, onEvent: send });
+    } finally {
+      claudeRuns.delete(runId);
+    }
+  });
+  h("code_claude_stop", ({ runId }) => { claudeRuns.get(runId)?.abort(); return true; });
   h("code_reveal", ({ repo }) => shell.openPath(knownRepo(repo)));
   h("code_open_url", ({ url }) => {
     const u = new URL(String(url));
@@ -769,6 +878,22 @@ function register(win) {
     return shell.openExternal(u.toString());
   });
   h("preview_forget", ({ id }) => { preview.forget(id); return null; });
+  h("server_mode_status", () => ({
+    server_mode: Boolean(settings.server_mode),
+    tray: Boolean(tray),
+    login_item: app.getLoginItemSettings({ args: ["--server"] }).openAtLogin,
+  }));
+  h("server_mode_set", async ({ server_mode, login_item }) => {
+    if (typeof server_mode === "boolean") {
+      settings = { ...settings, server_mode };
+      saveSettings(settings);
+      // Switching it on puts the icon up now, so closing the window keeps the server running.
+      if (server_mode) await startTray();
+    }
+    if (typeof login_item === "boolean") app.setLoginItemSettings({ openAtLogin: login_item, args: ["--server"] });
+    refreshTray();
+    return { server_mode: Boolean(settings.server_mode), tray: Boolean(tray), login_item: app.getLoginItemSettings({ args: ["--server"] }).openAtLogin };
+  });
   // What is true right now, for the prompt. The weather is only fetched when
   // the person has set a location themselves; see electron/environment.cjs.
   // ── other tools, over MCP ──────────────────────────────
@@ -777,12 +902,6 @@ function register(win) {
   // ── letting Claude or ChatGPT use this machine ─────────
   // The server lives beside the app; the command is this app's own Electron,
   // so there is nothing for anybody to install.
-  const whoWeAre = () => ({
-    execPath: process.execPath,
-    serverPath: app.isPackaged
-      ? path.join(process.resourcesPath, "app.asar", "electron", "mcp-server.cjs")
-      : path.join(__dirname, "mcp-server.cjs"),
-  });
   h("connect_plan", ({ app: which }) => ({
     ...connectClaude.plan(which || "claude", whoWeAre()),
     command: connectClaude.command(whoWeAre()),
@@ -2166,6 +2285,8 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on("second-instance", (_event, argv) => {
+    // A second launch while serving from the menu bar opens the window.
+    if (!BrowserWindow.getAllWindows().length && app.isReady()) openWindow();
     const w = BrowserWindow.getAllWindows()[0];
     if (w) { if (w.isMinimized()) w.restore(); w.focus(); }
     const link = linkFrom(argv);
@@ -2248,8 +2369,15 @@ app.whenReady().then(() => {
     h["Access-Control-Allow-Origin"] = ["*"]; h["Access-Control-Allow-Headers"] = ["*"]; h["Access-Control-Allow-Methods"] = ["GET, POST, OPTIONS"];
     cb({ responseHeaders: h, statusLine: d.method === "OPTIONS" ? "HTTP/1.1 204 No Content" : d.statusLine });
   });
-  win = createWindow();
-  register(win);
+  register();
+  if (serverMode.wanted(process.argv, settings)) {
+    // The server only: the menu bar icon, the engine and the shared address. No window until asked for.
+    if (process.platform === "darwin") app.dock?.hide();
+    void startTray();
+  } else {
+    win = createWindow();
+    if (settings.server_mode) void startTray();
+  }
   reminders.load(root(), (r, late) => {
     try {
       win.webContents.send("reminder://fired", { reminder: r, late });
@@ -2258,7 +2386,7 @@ app.whenReady().then(() => {
     }
   });
   reminders.schedule();
-  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) openWindow(); });
 });
 /**
  * Closing the app stops lending this machine out.
@@ -2277,5 +2405,9 @@ function stopShell() {
   if (shellSession) { try { shellSession.stop(); } catch { /* already gone */ } }
   shellSession = null;
 }
-app.on("window-all-closed", () => { stopEngine(); stopWorker(); stopShell(); reminders.stop(); app.quit(); });
+app.on("window-all-closed", () => {
+  // Serving from the menu bar: closing the window leaves the server running.
+  if (tray) return;
+  stopEngine(); stopWorker(); stopShell(); reminders.stop(); app.quit();
+});
 app.on("before-quit", () => { stopEngine(); stopWorker(); stopShell(); });

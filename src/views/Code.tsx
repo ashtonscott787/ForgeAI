@@ -335,6 +335,13 @@ function Assistant({ repo, models, installedFiles, initialValue, onWritten }: {
   onWritten: () => void;
 }) {
   const [model, setModel] = useState(initialValue || "auto");
+  /** "review": any model, each change shown as a diff first. "claude": Claude Code edits the files itself. */
+  const [mode, setMode] = useState<"review" | "claude">("review");
+  const [claude, setClaude] = useState<{ found: boolean; version?: string; why?: string } | null>(null);
+  const [claudeModel, setClaudeModel] = useState("default");
+  const [claudeLog, setClaudeLog] = useState<{ kind: string; text: string }[]>([]);
+  const [claudeRunning, setClaudeRunning] = useState(false);
+  const runRef = useRef<string | null>(null);
   const [task, setTask] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [all, setAll] = useState<string[]>([]);
@@ -352,6 +359,51 @@ function Assistant({ repo, models, installedFiles, initialValue, onWritten }: {
     void api.codeFiles(repo).then(setAll).catch(() => setAll([]));
   }, [repo]);
 
+  useEffect(() => {
+    if (mode === "claude" && !claude) void api.codeClaudeStatus().then(setClaude).catch(() => setClaude({ found: false, why: "Claude Code could not be checked." }));
+  }, [mode, claude]);
+
+  const written = useRef(onWritten);
+  written.current = onWritten;
+  useEffect(() => {
+    const off = api.onCodeClaude(({ runId, kind, text }) => {
+      if (runId !== runRef.current) return;
+      setClaudeLog((l) => {
+        if (kind === "text" && l.length && l[l.length - 1]!.kind === "text") {
+          const copy = [...l];
+          copy[copy.length - 1] = { kind: "text", text: copy[copy.length - 1]!.text + text };
+          return copy;
+        }
+        return kind === "done" ? l : [...l, { kind, text }];
+      });
+      if (kind === "tool") written.current();
+    });
+    return () => void off.then((f) => f()).catch(() => undefined);
+  }, []);
+
+  async function runClaude() {
+    const runId = `cc${Date.now().toString(36)}`;
+    runRef.current = runId;
+    setErr(null); setClaudeLog([]); setClaudeRunning(true);
+    try {
+      await api.codeClaudeRun(repo, task, claudeModel, runId);
+      setClaudeLog((l) => [...l, { kind: "note", text: "Done. Its changes are in Changes on the left: open each to review it, then stage and commit, or throw it away." }]);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      if (/could not be reached|did not finish in time/i.test(why) && installedFiles.length) {
+        // Offline: the same task, done the reviewed way by the model on this computer.
+        setClaudeLog((l) => [...l, { kind: "note", text: "Offline: Claude can't be reached, so the model on this computer is taking the task, with each change shown for you to apply." }]);
+        setMode("review");
+        setModel("auto");
+        void plan("auto");
+      } else if (!/^Stopped/.test(why)) setErr(why);
+    } finally {
+      setClaudeRunning(false);
+      runRef.current = null;
+      onWritten();
+    }
+  }
+
   const options = useMemo(() => models.filter((m) => m.value !== "auto" || installedFiles.length), [models, installedFiles]);
 
   /** The repository's own rules, and anything the knowledge packs know about the task. */
@@ -367,13 +419,16 @@ function Assistant({ repo, models, installedFiles, initialValue, onWritten }: {
     return parts.join("\n\n");
   }
 
-  async function plan() {
+  async function plan(useModel = model) {
     setErr(null); setSaid(""); setChanges([]); setApplied({}); setLive("");
     setPhase("planning");
     stop.current = new AbortController();
     try {
       const p = planPrompt(task, all);
-      const reply = await complete(model, installedFiles, { ...p, maxTokens: 400, signal: stop.current.signal, onToken: (t) => setLive((x) => x + t) });
+      const reply = await complete(useModel, installedFiles, {
+        ...p, maxTokens: 400, signal: stop.current.signal, onToken: (t) => setLive((x) => x + t),
+        onOffline: (from) => setLive(`Offline: ${from} can't be reached, so the model on this computer is choosing.\n\n`),
+      });
       const files = parsePlan(reply, all);
       setPicked(files);
       setPhase("picked");
@@ -391,7 +446,10 @@ function Assistant({ repo, models, installedFiles, initialValue, onWritten }: {
     try {
       const files = await Promise.all(picked.map(async (path) => ({ path, text: (await api.codeRead(repo, path)) ?? "" })));
       const p = editPrompt(task, files, await guidance());
-      const reply = await complete(model, installedFiles, { ...p, maxTokens: 16_000, signal: stop.current.signal, onToken: (t) => setLive((x) => x + t) });
+      const reply = await complete(model, installedFiles, {
+        ...p, maxTokens: 16_000, signal: stop.current.signal, onToken: (t) => setLive((x) => x + t),
+        onOffline: (from) => setLive(`Offline: ${from} can't be reached, so the model on this computer is writing the changes.\n\n`),
+      });
       const edits = parseEdits(reply);
       setSaid(explanation(reply));
       const current: Record<string, string | null> = {};
@@ -431,18 +489,56 @@ function Assistant({ repo, models, installedFiles, initialValue, onWritten }: {
           onChange={(e) => setTask(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && task.trim() && !running) void plan(); }}
         />
-        <div className="code-acts">
-          <select aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
-            {options.map((m) => <option key={m.value} value={m.value}>{m.name} — {m.family}</option>)}
-          </select>
-          {running ? (
-            <button className="btn small" onClick={() => stop.current?.abort()}>Stop</button>
-          ) : (
-            <button className="btn primary small" disabled={!task.trim() || !all.length} onClick={() => void plan()}>Find the files</button>
-          )}
+        <div className="seg coder-mode" role="tablist" aria-label="How the change is made">
+          <button role="tab" aria-selected={mode === "review"} className={mode === "review" ? "on" : ""} onClick={() => setMode("review")}>Review each change</button>
+          <button role="tab" aria-selected={mode === "claude"} className={mode === "claude" ? "on" : ""} onClick={() => setMode("claude")}>Claude Code edits</button>
         </div>
-        <p className="hint">The model reads only the files listed below, and nothing is written until you press Apply. Then the change shows in Changes, ready to commit.</p>
+        {mode === "review" ? (
+          <>
+            <div className="code-acts">
+              <select aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
+                {options.map((m) => <option key={m.value} value={m.value}>{m.name} — {m.family}</option>)}
+              </select>
+              {running ? (
+                <button className="btn small" onClick={() => stop.current?.abort()}>Stop</button>
+              ) : (
+                <button className="btn primary small" disabled={!task.trim() || !all.length} onClick={() => void plan()}>Find the files</button>
+              )}
+            </div>
+            <p className="hint">Any model, local or cloud. It reads only the files listed below, and nothing is written until you press Apply. Then the change shows in Changes, ready to commit.</p>
+          </>
+        ) : (
+          <>
+            <div className="code-acts">
+              <select aria-label="Claude model" value={claudeModel} onChange={(e) => setClaudeModel(e.target.value)}>
+                <option value="default">Claude Code's default</option>
+                <option value="opus">Opus</option>
+                <option value="sonnet">Sonnet</option>
+                <option value="haiku">Haiku</option>
+              </select>
+              {claudeRunning ? (
+                <button className="btn small" onClick={() => runRef.current && void api.codeClaudeStop(runRef.current)}>Stop</button>
+              ) : (
+                <button className="btn primary small" disabled={!task.trim() || !claude?.found} onClick={() => void runClaude()}>Run Claude Code</button>
+              )}
+            </div>
+            <p className="hint">
+              {claude === null ? "Looking for Claude Code…"
+                : claude.found ? `Your Claude Code (${claude.version}), signed in with your own Claude subscription. It reads, searches and edits files in this repository, and nothing else: no shell, no web. Its edits appear in Changes to review, stage or throw away. Offline, the model on this computer takes over.`
+                : claude.why}
+            </p>
+          </>
+        )}
       </div>
+
+      {mode === "claude" && claudeLog.length > 0 && (
+        <div className="coder-claude">
+          {claudeLog.map((l, i) => (
+            <div key={i} className={`cc-${l.kind}`}>{l.kind === "tool" ? `› ${l.text}` : l.text}</div>
+          ))}
+          {claudeRunning && <div className="hint">Working…</div>}
+        </div>
+      )}
 
       {err && <p className="sheet-bad">{err}</p>}
 

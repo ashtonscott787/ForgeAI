@@ -208,7 +208,7 @@ const { SPECS, PROVIDERS } = require("../electron/providers.cjs");
 test("every provider has a label, an address and a wire format", () => {
   assert.ok(PROVIDERS.length >= 10);
   for (const p of PROVIDERS) {
-    assert.ok(SPECS[p].label && SPECS[p].base && ["anthropic", "openai"].includes(SPECS[p].wire), p);
+    assert.ok(SPECS[p].label && SPECS[p].base && ["anthropic", "openai", "claude-code"].includes(SPECS[p].wire), p);
     if (!SPECS[p].keyless) assert.match(SPECS[p].base, /^https:\/\//, `${p} must use https`);
   }
 });

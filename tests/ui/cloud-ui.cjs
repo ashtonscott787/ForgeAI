@@ -46,8 +46,8 @@ async function connectAnthropic(page) {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   // Settings is a list of categories now; this panel lives under "AI models".
   await page.getByRole("button", { name: "AI models", exact: true }).click();
-  const card = page.getByLabel("Anthropic connection");
-  await card.getByLabel("Anthropic API key").fill(KEY);
+  const card = page.getByLabel("Anthropic (Claude) connection");
+  await card.getByLabel("Anthropic (Claude) API key").fill(KEY);
   await card.getByRole("button", { name: "Connect", exact: true }).click();
   await card.getByText("Connected · 2 models").waitFor({ timeout: 5000 });
 }
@@ -74,14 +74,14 @@ async function sendInChat(page, text) {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     // Settings is a list of categories now; this panel lives under "AI models".
     await page.getByRole("button", { name: "AI models", exact: true }).click();
-    const card = page.getByLabel("Anthropic connection");
+    const card = page.getByLabel("Anthropic (Claude) connection");
     await card.getByText("No key saved").waitFor();
-    await card.getByLabel("Anthropic API key").fill(KEY);
+    await card.getByLabel("Anthropic (Claude) API key").fill(KEY);
     await card.getByRole("button", { name: "Connect", exact: true }).click();
     await card.getByText("Connected · 2 models").waitFor({ timeout: 5000 });
     assert.equal((await calls(page, "provider_key_save")).length, 1, "the key was saved once");
     assert.equal((await calls(page, "provider_test")).length, 1, "a real authenticated test ran");
-    assert.equal(await card.getByLabel("Anthropic API key").count(), 0, "the key field is replaced by the saved state");
+    assert.equal(await card.getByLabel("Anthropic (Claude) API key").count(), 0, "the key field is replaced by the saved state");
     const text = await page.content();
     assert.ok(!text.includes(KEY), "the key never appears in the rendered page");
     await card.locator("code", { hasText: "claude-test-a" }).waitFor();
@@ -91,8 +91,8 @@ async function sendInChat(page, text) {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     // Settings is a list of categories now; this panel lives under "AI models".
     await page.getByRole("button", { name: "AI models", exact: true }).click();
-    const card = page.getByLabel("Anthropic connection");
-    await card.getByLabel("Anthropic API key").fill(KEY);
+    const card = page.getByLabel("Anthropic (Claude) connection");
+    await card.getByLabel("Anthropic (Claude) API key").fill(KEY);
     await card.getByRole("button", { name: "Connect", exact: true }).click();
     await card.getByText("rejected this key").waitFor({ timeout: 5000 });
     await card.getByText("Key saved · last test failed").waitFor();
@@ -101,7 +101,7 @@ async function sendInChat(page, text) {
 
   await scenario("disconnect keeps the key; remove key deletes it", server, async (page) => {
     await connectAnthropic(page);
-    const card = page.getByLabel("Anthropic connection");
+    const card = page.getByLabel("Anthropic (Claude) connection");
     await card.getByRole("button", { name: "Disconnect", exact: true }).click();
     await card.getByText("Key saved · not verified yet").waitFor();
     assert.equal((await calls(page, "provider_remove")).length, 0);
@@ -224,6 +224,17 @@ async function sendInChat(page, text) {
     await box.press("Enter");
     await page.getByText("finished here").waitFor({ timeout: 8000 });
     assert.equal((await calls(page, "provider_stream")).length, 0, "no cloud request was made");
+  }, { local: true, engineBase });
+
+  await scenario("offline, a cloud chat is answered by the model on this computer and says so", server, async (page) => {
+    await connectAnthropic(page);
+    await page.getByLabel("Default model for new chats").selectOption("cloud:anthropic:claude-test-a");
+    await sendInChat(page, "Explain locally");
+    await waitForPending(page);
+    const [id] = await pendingIds(page);
+    await page.evaluate((rid) => window.__fail(rid, "Could not reach the provider: fetch failed"), id);
+    await page.getByText("finished here").waitFor({ timeout: 8000 });
+    assert.ok(await page.getByText(/offline, in place of Anthropic/).count(), "the reply says a local model answered in place of the cloud one");
   }, { local: true, engineBase });
 
   await scenario("Stop works on a local reply mid-stream and the input recovers", server, async (page) => {

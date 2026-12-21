@@ -450,7 +450,8 @@ export type ProviderId =
   | "xai"
   | "deepseek"
   | "ollama"
-  | "lmstudio";
+  | "lmstudio"
+  | "claudecode";
 export interface GitFile {
   path: string;
   from: string;
@@ -678,6 +679,9 @@ export const api = {
     invoke<{ ok: boolean; file?: string; changed?: boolean; note?: string; why?: string }>("connect_apply", { app: which }),
   connectRemove: (which: string) =>
     invoke<{ ok: boolean; changed?: boolean; note?: string; why?: string }>("connect_remove", { app: which }),
+  serverModeStatus: () => invoke<{ server_mode: boolean; tray: boolean; login_item: boolean }>("server_mode_status"),
+  serverModeSet: (p: { server_mode?: boolean; login_item?: boolean }) =>
+    invoke<{ server_mode: boolean; tray: boolean; login_item: boolean }>("server_mode_set", p),
   // ── Code: git and GitHub on repositories opened through the folder dialog ──
   codeRepos: () => invoke<string[]>("code_repos"),
   codeOpen: () => invoke<{ cancelled?: boolean; repo?: string; repos?: string[] }>("code_open"),
@@ -699,6 +703,12 @@ export const api = {
   codeFetch: (repo: string) => invoke<GitStatus>("code_fetch", { repo }),
   codeGithub: (repo: string) => invoke<GitHubInfo>("code_github", { repo }),
   codeReveal: (repo: string) => invoke<string>("code_reveal", { repo }),
+  codeClaudeStatus: () => invoke<{ found: boolean; path?: string; version?: string; why?: string }>("code_claude_status"),
+  codeClaudeRun: (repo: string, task: string, model: string, runId: string) =>
+    invoke<{ result: string; turns: number | null }>("code_claude_run", { repo, task, model, runId }),
+  codeClaudeStop: (runId: string) => invoke<boolean>("code_claude_stop", { runId }),
+  onCodeClaude: (cb: (p: { runId: string; kind: "text" | "tool" | "done"; text: string }) => void) =>
+    listen<{ runId: string; kind: "text" | "tool" | "done"; text: string }>("code://claude", (e) => cb(e.payload)),
   codeOpenUrl: (url: string) => invoke<void>("code_open_url", { url }),
   /** Other tools Forge AI may connect to over MCP. */
   mcpList: () => invoke<{ id: string; name: string; command: string; args: string[]; enabled: boolean }[]>("mcp_list"),

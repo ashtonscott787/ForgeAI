@@ -359,7 +359,22 @@ export function Chat(props: Props) {
       const firstCloud = props.models.find((m) => m.value.startsWith("cloud:"));
       if (firstCloud) value = firstCloud.value;
     }
-    const cloud = parseCloud(value);
+    let cloud = parseCloud(value);
+    /**
+     * Offline, a cloud model (Claude Code included) hands the message to a model
+     * on this computer instead of failing: the best installed one for it, as
+     * Auto would choose. Only when there is one to hand to.
+     */
+    const localStandIn = (): { file_name: string; label: string } | null => {
+      if (!props.health?.runtime_available || !props.installed.length) return null;
+      const c = choose(body, props.installed, props.self?.usable_model_bytes ?? 0, props.engine.model_file);
+      return c?.file_name ? { file_name: c.file_name, label: c.label } : null;
+    };
+    let forcedLocal: { file_name: string; label: string } | null = null;
+    if (cloud && typeof navigator !== "undefined" && navigator.onLine === false) {
+      forcedLocal = localStandIn();
+      if (forcedLocal) cloud = null;
+    }
     if (!cloud) {
       if (!props.health?.runtime_available) {
         failIn(convId, "The AI engine is missing from this copy of Forge AI.");
@@ -395,7 +410,9 @@ export function Chat(props: Props) {
       // With an image attached, Auto must pick a model that can read images.
       const visionChoice = images.length && value === "auto" ? props.installed.find((i) => i.vision) : undefined;
       const choice =
-        visionChoice
+        forcedLocal
+          ? { ...forcedLocal, why: "" }
+          : visionChoice
           ? { file_name: visionChoice.file_name, label: visionChoice.label, why: "" }
           : value === "auto"
           ? choose(body, props.installed, props.self?.usable_model_bytes ?? 0, props.engine.model_file)
@@ -551,6 +568,8 @@ export function Chat(props: Props) {
         : { role: m.role, content: withoutHandle(m.content) },
     );
 
+    /** Set when the cloud model could not be reached and a local model takes over. */
+    let offlineFrom = "";
     if (cloud) {
       // Providers reject empty turns, so earlier empty placeholders are dropped.
       const turns = outbound
@@ -616,11 +635,30 @@ export function Chat(props: Props) {
         endRun(run);
       } catch (e) {
         if (run.stopped) return;
-        failRun(run, e instanceof Error ? e.message : String(e));
+        const why = e instanceof Error ? e.message : String(e);
+        // The network failed before any text arrived: hand it to a model here rather than fail.
+        const standIn = !firstAt && /could not reach|could not be reached|did not finish in time/i.test(why) ? localStandIn() : null;
+        if (standIn) {
+          offlineFrom = PROVIDER_LABEL[cloud.provider];
+          picked = standIn;
+        } else {
+          failRun(run, why);
+        }
       } finally {
         void unsubscribe.then((f) => f()).catch(() => undefined);
       }
-      return;
+      if (!offlineFrom) return;
+    }
+    if (forcedLocal || offlineFrom) {
+      setStatus(`Offline: ${offlineFrom || "the cloud model"} can't be reached, so ${picked.label} on this computer is answering.`);
+      // The line under the reply says who really answered, and why.
+      const label = `${picked.label} · offline, in place of ${offlineFrom || "the cloud model"}`;
+      writeTo(convId, (prev) => {
+        const copy = [...prev];
+        const last = copy[copy.length - 1];
+        if (last && last.role === "assistant") copy[copy.length - 1] = { ...last, model: label, content: "" };
+        return copy;
+      });
     }
 
     let engine = props.engine;

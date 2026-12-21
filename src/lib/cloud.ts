@@ -20,14 +20,16 @@ export const PROVIDER_LABEL: Record<ProviderId, string> = {
   deepseek: "DeepSeek",
   ollama: "Ollama",
   lmstudio: "LM Studio",
+  claudecode: "Claude Code",
 };
 /** Same order as the shell's list in electron/providers.cjs. */
-export const PROVIDER_ORDER: ProviderId[] = ["anthropic", "openai", "google", "mistral", "groq", "openrouter", "xai", "deepseek", "ollama", "lmstudio"];
+export const PROVIDER_ORDER: ProviderId[] = ["claudecode", "anthropic", "openai", "google", "mistral", "groq", "openrouter", "xai", "deepseek", "ollama", "lmstudio"];
 /** Providers that run on this computer: a chat with them never leaves it. */
 export const LOCAL_PROVIDERS: ProviderId[] = ["ollama", "lmstudio"];
 
 /** The mark drawn beside a provider. Ones without a mark of their own get the generic one. */
 export function providerMark(p: ProviderId): string {
+  if (p === "claudecode") return "anthropic";
   if (p === "anthropic" || p === "openai" || p === "google" || p === "mistral" || p === "deepseek") return p;
   if (p === "openrouter") return "hf";
   return "generic";
@@ -75,7 +77,7 @@ export function cloudRows(statuses: ProviderStatus[]): LocalModel[] {
       rows.push({
         value: cloudValue(p, m.id),
         name: m.label,
-        family: `${PROVIDER_LABEL[p]} · ${LOCAL_PROVIDERS.includes(p) ? "this computer" : "cloud"}`,
+        family: `${PROVIDER_LABEL[p]} · ${p === "claudecode" ? "your Claude subscription" : LOCAL_PROVIDERS.includes(p) ? "this computer" : "cloud"}`,
         mark: providerMark(p),
         params: "API",
         iq: 0,

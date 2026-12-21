@@ -16,8 +16,8 @@ const chat = read("views", "Chat.tsx");
 const manners = [...assistants.matchAll(/manner: "((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
 
 test("each assistant has a manner of its own", () => {
-  assert.equal(manners.length, 5, "one for each");
-  assert.equal(new Set(manners).size, 5, "no two share it");
+  assert.equal(manners.length, 14, "one for each");
+  assert.equal(new Set(manners).size, 14, "no two share it");
 });
 
 test("a manner describes a habit, not a mood", () => {

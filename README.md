@@ -68,6 +68,32 @@ same links.
   and DeepSeek, plus Ollama and LM Studio running on this computer, which take no
   key and keep the chat here. One table in `electron/providers.cjs`; all but
   Anthropic speak the OpenAI chat format.
+- **Claude through your own subscription.** The Claude Code provider runs the
+  Claude Code installed on this computer (the CLI, or the one inside the VS Code
+  extension), signed in with your Claude Pro or Max plan or API key. Forge AI
+  never sees that sign-in. In chat it answers as a model, with Claude Code's
+  tools, settings and MCP servers switched off.
+- **Offline, a local model takes over.** When a cloud model or Claude Code
+  can't be reached, the message (or the coding task) goes to the best model
+  installed here, and the reply says so.
+- **Three chats side by side**, each its own conversation and model.
+- **Code.** Open a git repository: its working tree with diffs, staging,
+  discarding and committing (the model can write the message), history with
+  each commit's patch, fetch, pull and push, and GitHub's pull requests and
+  checks through `gh`. The coding assistant works two ways. Review each
+  change: any model names the files it needs and writes edits, each shown as
+  a diff and written only on Apply. Claude Code edits: your Claude Code works
+  in the repository with file tools only (no shell, no web), and its edits
+  appear in Changes to review.
+- **Fourteen built-in assistants**: the five general ones plus Max (code), Ada
+  (spreadsheets), Jules (SQL), Mia (meetings), Hana (plans), Grace
+  (procedures), Luca (translation), Owen (teaching) and Ruby (marketing), each
+  on the model it does best on.
+- **A model server only.** Settings › Run as a model server (or `--server`):
+  Forge AI lives in the menu bar with no window, keeps the model and its
+  OpenAI-compatible address running, connects Claude, VS Code, Cursor and
+  ChatGPT from the icon's menu, and can start when you log in. The full app
+  opens from the same icon.
 - **Use Forge AI from Claude, ChatGPT, VS Code or Cursor.** Settings › Connect
   writes Forge AI into that app's MCP list (VS Code's user `mcp.json`, under
   `servers`), touching nothing else in the file. Its tools hand work to the local

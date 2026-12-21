@@ -25,7 +25,7 @@ export function CloudPanel({
       <div className="panel-h"><span className="t">Cloud models</span></div>
       <div className="panel-b">
         <p className="hint">
-          Connect your own account with Claude, OpenAI, Gemini, Mistral, Groq, OpenRouter, Grok or DeepSeek. Requests go from
+          Use your Claude subscription through Claude Code, or connect your own account with Claude, OpenAI, Gemini, Mistral, Groq, OpenRouter, Grok or DeepSeek. Requests go from
           this computer straight to the provider over HTTPS. Your key is stored in the computer's keychain. Chats sent to a
           cloud model leave this computer. Ollama and LM Studio run on this computer, take no key, and keep chats here.
         </p>
@@ -103,7 +103,9 @@ function ProviderCard({ status, onProviders }: { status: ProviderStatus; onProvi
       {note && <div className="hint">{note}</div>}
       {status.keyless && !status.verified_at && (
         <div className="hint">
-          Runs on this computer. Start {PROVIDER_LABEL[p]} with a model loaded, then Test connection.
+          {p === "claudecode"
+            ? "Uses the Claude Code on this computer, signed in with your own Claude subscription (Pro or Max) or API key. Forge AI never sees that sign-in. Install Claude Code, run claude once to sign in, then Test connection."
+            : `Runs on this computer. Start ${PROVIDER_LABEL[p]} with a model loaded, then Test connection.`}
         </div>
       )}
 
