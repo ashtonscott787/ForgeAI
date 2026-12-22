@@ -258,10 +258,14 @@ function tierFor({ ram_bytes, vram_bytes, unified, accelerated }) {
  * Two caches, keys and values, at the size of one token's hidden state per
  * layer, times the context.
  */
-function kvCacheBytes({ block_count, embedding_length, context, kv_type }) {
+function kvCacheBytes({ block_count, embedding_length, context, kv_type, head_count, head_count_kv }) {
   if (!block_count || !embedding_length || !context) return null;
   const perElement = kv_type === "q8_0" ? 1 : kv_type === "q4_0" ? 0.5 : 2;
-  return 2 * block_count * embedding_length * context * perElement;
+  // Grouped-query attention: the cache holds only the key/value heads, often
+  // a seventh of the query heads. Leaving this out put Qwen 7B at 10.5 GB for
+  // a 16k context, when it needs about 6, and refused it on a busy machine.
+  const share = head_count > 0 && head_count_kv > 0 && head_count_kv < head_count ? head_count_kv / head_count : 1;
+  return 2 * block_count * embedding_length * share * context * perElement;
 }
 
 /**

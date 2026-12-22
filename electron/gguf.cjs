@@ -159,6 +159,8 @@ function describe(buf) {
     context_length: pick("context_length"),
     embedding_length: pick("embedding_length"),
     block_count: pick("block_count"),
+    head_count: pick("attention.head_count"),
+    head_count_kv: pick("attention.head_count_kv"),
     quantization: typeof m["general.file_type"] === "number" ? m["general.file_type"] : null,
     vision: Object.keys(m).some((k) => k.startsWith("clip.") || k.includes("vision")),
     complete: h.complete,

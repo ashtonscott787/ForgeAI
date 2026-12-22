@@ -206,3 +206,11 @@ test("a command that is not installed is a normal machine, not a failure", () =>
   assert.equal(m.accelerated, false);
   assert.ok(hw.tierById(m.tier), "it still lands in a tier");
 });
+
+test("the conversation cache counts only the key/value heads", () => {
+  // Qwen2.5 7B: 28 layers, 3584 wide, 28 query heads, 4 key/value heads.
+  const full = hw.kvCacheBytes({ block_count: 28, embedding_length: 3584, context: 16384, kv_type: "f16" });
+  const gqa = hw.kvCacheBytes({ block_count: 28, embedding_length: 3584, context: 16384, kv_type: "f16", head_count: 28, head_count_kv: 4 });
+  assert.equal(gqa * 7, full);
+  assert.ok(gqa < 1024 ** 3);
+});

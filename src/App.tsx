@@ -98,6 +98,7 @@ export default function App() {
   const [view, setView] = useState<View>("chat");
   // What this machine was set up to do. Hidden views are also refused by the main process.
   const role = useRole();
+  const [settingsJump, setSettingsJump] = useState<{ id: "claude-accounts" | "people"; at: number } | null>(null);
   const canSee = (v: View) => !role?.views || role.views.includes(v);
   useEffect(() => { if (role?.views && !role.views.includes(view)) setView("chat"); }, [role, view]);
   // File › Use a Setup File…, and Set Up Someone…: both land on Settings › People.
@@ -105,7 +106,7 @@ export default function App() {
     if (!inTauri) return;
     const off = api.onNavPeople(() => {
       setView("settings");
-      window.setTimeout(() => document.getElementById("people")?.scrollIntoView({ behavior: "smooth" }), 60);
+      setSettingsJump({ id: "people", at: Date.now() });
     });
     return () => void off.then((f) => f()).catch(() => undefined);
   }, []);
@@ -602,7 +603,7 @@ export default function App() {
               {role.label}{role.name ? ` · ${role.name}` : ""}
             </div>
           )}
-          <ClaudeSwitcher onManage={() => { setView("settings"); window.setTimeout(() => document.getElementById("claude-accounts")?.scrollIntoView({ behavior: "smooth" }), 60); }} />
+          <ClaudeSwitcher onManage={() => { setView("settings"); setSettingsJump({ id: "claude-accounts", at: Date.now() }); }} />
           <button className="chip newwin" title="New window (⌘⇧N): another Forge AI window to put on another desktop" aria-label="New window" onClick={() => void api.newWindow().catch(() => undefined)}>
             ⧉ New window
           </button>
@@ -954,6 +955,7 @@ export default function App() {
               onProviders={setProviders}
               models={models}
               onUseModel={setValue}
+              jump={settingsJump}
             />
           </section>
           </div>

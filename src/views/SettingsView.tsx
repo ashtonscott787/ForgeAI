@@ -40,6 +40,7 @@ function Group({ title, note, children, active }: { title: string; note?: string
 const CATEGORIES = [
   "Answering",
   "AI models",
+  "Claude accounts and people",
   "Internet and search",
   "Email",
   "Files and documents",
@@ -60,6 +61,7 @@ export function SettingsView({
   onProviders,
   models,
   onUseModel,
+  jump,
 }: {
   settings: Settings;
   onChange: (s: Settings) => void;
@@ -71,9 +73,18 @@ export function SettingsView({
   onProviders: (p: ProviderStatus[]) => void;
   models: LocalModel[];
   onUseModel: (value: string) => void;
+  /** Opens a category from elsewhere (the title bar's Manage accounts, File › Use a Setup File), then scrolls to `id`. */
+  jump?: { id: "claude-accounts" | "people"; at: number } | null;
 }) {
   const [saved, setSaved] = useState(false);
   const [category, setCategory] = useState<Category>("Answering");
+  useEffect(() => {
+    if (!jump) return;
+    setCategory("Claude accounts and people");
+    setQuery("");
+    const t = window.setTimeout(() => document.getElementById(jump.id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    return () => window.clearTimeout(t);
+  }, [jump]);
   const [query, setQuery] = useState("");
 
   const save = async (patch: Partial<Settings>) => {
@@ -141,6 +152,9 @@ export function SettingsView({
 
           <Group active={category} title="AI models" note="Where models come from, and which ones you can use.">
             <CloudPanel providers={providers} onProviders={onProviders} models={models} onUseModel={onUseModel} />
+          </Group>
+
+          <Group active={category} title="Claude accounts and people" note="Your Claude accounts, each signed in once, and setting Forge AI up for someone else.">
             <div id="claude-accounts"><ClaudeAccountsPanel /></div>
             <div id="people"><PeopleSetup onSignInClaude={() => document.getElementById("claude-accounts")?.scrollIntoView({ behavior: "smooth" })} /></div>
           </Group>

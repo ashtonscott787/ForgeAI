@@ -17,6 +17,7 @@ const { spawn } = require("node:child_process");
 const { readAttachment, selectRelevant } = require("./extract.cjs");
 const updater = require("./updater.cjs");
 const transfer = require("./transfer.cjs");
+const modelLink = require("./model-link.cjs");
 const { downloadModel } = transfer;
 const reminders = require("./reminders.cjs");
 const memory = require("./memory.cjs");
@@ -611,18 +612,31 @@ async function startEngine({ modelFile }) {
   // tokens each while running one.
   const me = hardware();
   const tune = me.tier_settings;
-  const ctx = Number(settings.context_size) > 0 ? Number(settings.context_size) : tune.context;
+  const asked = Number(settings.context_size) > 0 ? Number(settings.context_size) : tune.context;
 
   // Will it fit in what is free right now — not in what the machine has.
   let shape = null;
   try { shape = gguf.describeFile(model); } catch { /* an unreadable header is not a reason to refuse */ }
-  const kv = hardware_.kvCacheBytes({
+  const kvFor = (context) => hardware_.kvCacheBytes({
     block_count: shape?.block_count,
     embedding_length: shape?.embedding_length,
-    context: ctx,
+    head_count: shape?.head_count,
+    head_count_kv: shape?.head_count_kv,
+    context,
     kv_type: tune.kv_type,
   });
-  const room = hardware_.fits({ model_bytes: size, kv_bytes: kv, free_bytes: me.free_bytes });
+  // Short of room, a smaller context is a better answer than none: halve it,
+  // down to 4096 tokens, before refusing.
+  let ctx = asked;
+  let kv = kvFor(ctx);
+  let room = hardware_.fits({ model_bytes: size, kv_bytes: kv, free_bytes: me.free_bytes });
+  while (!room.ok && ctx > 4096 && kv) {
+    ctx = Math.max(4096, Math.floor(ctx / 2));
+    kv = kvFor(ctx);
+    room = hardware_.fits({ model_bytes: size, kv_bytes: kv, free_bytes: me.free_bytes });
+  }
+  if (!room.ok) ctx = asked;
+  const shrunk = room.ok && ctx < asked ? `forge: memory is short, so the context is ${ctx.toLocaleString()} tokens this time instead of ${asked.toLocaleString()}.\n` : "";
   if (!room.ok) {
     const gb = (n) => `${(n / 1024 ** 3).toFixed(1)} GB`;
     throw new Error(
@@ -656,7 +670,7 @@ async function startEngine({ modelFile }) {
   const plan = engineArgs.planEngine({
     modelPath: model,
     port,
-    settings,
+    settings: { ...settings, context_size: ctx },
     machine: me,
     apiKey: engineKey,
     projectorPath: fs.existsSync(projector) ? projector : "",
@@ -675,6 +689,7 @@ async function startEngine({ modelFile }) {
     + `forge: ${(me.free_bytes / 1024 ** 3).toFixed(1)} GB free, model is ${(size / 1024 ** 3).toFixed(2)} GB`
     + `${kv ? `, conversation cache about ${(kv / 1024 ** 3).toFixed(2)} GB` : ""}.\n`,
   );
+  if (shrunk) log.write(shrunk);
   for (const note of peerNotes) log.write(`${note}\n`);
 
   /**
@@ -1107,6 +1122,13 @@ function register() {
   });
   h("installed_models", installed);
   h("download_model", (a) => downloadModel(everyone, { dir: modelsDir(), ...a }));
+  // A .forge-model.json link: where someone's own model is, and the checksum it must match.
+  h("model_link_read", ({ url }) => modelLink.fetchLink(get, url));
+  h("model_link_open", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "Forge AI model link", extensions: ["json"] }] });
+    if (canceled || !filePaths[0]) return null;
+    return modelLink.parseLink(fs.readFileSync(filePaths[0], "utf8"));
+  });
   // Downloads that stopped and were never picked up. Resuming already works;
   // nothing ever said one was sitting there.
   h("partial_downloads", () => transfer.partials(modelsDir()));
